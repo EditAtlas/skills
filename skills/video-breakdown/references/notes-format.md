@@ -88,3 +88,17 @@ slugs and names that do not match.
                  "The creator's actual fonts: the names given are free lookalikes."]
 }
 ```
+
+## Sound
+
+When you ran `listen.py`, name what it found as elements: `voice` for how the person talks ("4.7 Han characters a
+second, almost no pauses, wide pitch: fast and lively"), `music` for each section and change ("pop at 145 BPM, 11 dB
+under the voice and not ducked; at 50.8 s a hip-hop beat at 110 BPM, 14 dB louder"), `sound` for each sound effect
+you checked against the picture, and `pacing` for picture moments on the beat ("freezes on a beat, holds 4 beats,
+cuts on a beat"). A silent moment a remake should fill is a `sound` element too, with the EditAtlas sound you
+suggest in `sfx`.
+
+`evidence` for sound is `measured` (listen.py, analyze.py) or `measured+looked` (you also opened the frame at that
+time); nothing was heard. A name from CLAP goes in `seen` or `note` as "suggested by CLAP, confidence 0.83"; the
+`sfx` you suggest comes from `search_sfx`, never from CLAP's word. Pass `--listen work/listen/listen.json` to
+`report.py` to add the measured sound to the report.

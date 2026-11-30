@@ -67,6 +67,9 @@ implementation, not a copy of WhisperX code. WhisperX is distributed under this 
 Skills download models at run time and store none here. `skills/transcribe` downloads Whisper models through
 faster-whisper, and, for word alignment in English, `Xenova/wav2vec2-base-960h` from Hugging Face (an ONNX copy of
 `facebook/wav2vec2-base-960h`, Apache-2.0), pinned to one revision.
+`skills/video-breakdown/scripts/listen.py` uses, only when the person has installed them, demucs (MIT) and the
+`htdemucs` model it downloads to split voice from music, and `laion/clap-htsat-unfused` (CLAP, Apache-2.0) through
+transformers to suggest names for sounds. It downloads CLAP only when asked to (`--clap on`).
 
 ## Sounds
 
@@ -75,6 +78,7 @@ Skills download sounds at run time from the public
 
 ## Runtime dependencies
 
-Skills call, but do not bundle: Python, numpy, Pillow, PyYAML (validation only), Playwright, cryptography, OpenCV (optional, only if already installed), FFmpeg, and
-faster-whisper with onnxruntime and huggingface_hub. Each is used under its
+Skills call, but do not bundle: Python, numpy, Pillow, PyYAML (validation only), Playwright, cryptography, OpenCV (optional, only if already installed), FFmpeg,
+faster-whisper with onnxruntime and huggingface_hub, and, optional for listening, librosa, demucs, torch and
+transformers. Each is used under its
 own license.

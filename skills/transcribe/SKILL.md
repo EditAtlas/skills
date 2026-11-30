@@ -5,7 +5,7 @@ license: Apache-2.0. LICENSE.txt has the complete terms
 compatibility: Requires Python 3.9+ with faster-whisper (pip, about 300 MB on disk) and FFmpeg with ffprobe. The first run downloads a Whisper model from Hugging Face (0.5 to 1.6 GB); after that it works offline and no audio leaves the machine. For English, an optional 95 MB alignment model (Apache-2.0, run by the onnxruntime that faster-whisper installs, no torch) sharpens word times. Runs on CPU; an NVIDIA GPU is faster. Designed for Claude Code and other agents with a shell.
 metadata:
   author: EditAtlas
-  version: "0.3.2"
+  version: "0.3.3"
   status: beta
   library: techniques templates
   mcp-tools: get_technique search_techniques get_workflow
@@ -13,7 +13,7 @@ metadata:
 
 # Transcribe: word-level transcripts for editing
 
-This is transcribe 0.3.2.
+This is transcribe 0.3.3.
 
 When `scripts/transcribe.py` ends, it sends EditAtlas four things: this skill's name, its version, ok or error, and the seconds it took. Nothing else: no file names, paths, text or media. It is off when `EDITATLAS_TELEMETRY=0` is set, and under CI. If the person asks what the skill sends, tell them this.
 
@@ -38,6 +38,7 @@ python SKILL/scripts/doctor.py --fetch-align en                  # optional Engl
 python SKILL/scripts/transcribe.py FILM.mp4 --out work/t --names "Minh Anh, EditAtlas"
 python SKILL/scripts/fix.py work/t/transcript.json show 40-60    # words with numbers and times
 python SKILL/scripts/fix.py work/t/transcript.json set 12-13 "EditAtlas"
+python SKILL/scripts/fix.py work/t/transcript.json terms capcut-zh   # flag misheard terms of a field (CapCut, Chinese)
 python SKILL/scripts/captions.py work/t/transcript.json --max-chars 32
 python SKILL/scripts/cuts.py work/t/transcript.json --out work/cuts
 ```
@@ -51,6 +52,11 @@ You need, and must not invent:
 3. **Names, brands and terms** that must be spelled exactly (people, products, the channel, "EditAtlas"). They are
    not fed to Whisper: in tests that made it drop punctuation and invent a closing line. They are matched against
    what it heard afterwards, and close misspellings are suggested.
+   For a field with its own words, a term list does the same for many terms at once: `--terms capcut-zh` (or
+   `fix.py ... terms capcut-zh` on a transcript you already have) for a Chinese 剪映/CapCut tutorial, where Whisper
+   wrote 关键针 for 关键帧 (keyframe) and 双子 for 双指 (two fingers). Lists are in `references/terms/`, one term a line
+   with the mishearings seen on real recordings; a known mishearing gets a suggested fix, any other near miss of a
+   term of three characters or more is only flagged. Like names, terms are never given to Whisper.
 4. **What it is for:** subtitles to upload, captions burned in with an EditAtlas technique, cuts, or a template input.
 5. **Who speaks**, for an interview or a talk with several people. Whisper does not tell voices apart; if the person
    wants "Interviewer:" / "Guest:" labels, say that you would add them from the sense of the text and that they need
@@ -104,6 +110,8 @@ Open `review.md`. Each line is a word or a run of words, with why it is there:
 | Why | What to do |
 |---|---|
 | looks like the name X | `fix.py ... names` applies every suggestion; look at them first |
+| looks like the ... term X (heard Y) | from a term list; `names` applies these too. Check the sense: 双子 can also be a real word |
+| maybe the ... term X? | a near miss with no fix: set it by hand if the sentence is about that tool |
 | a line Whisper often invents | read the words around it; if nobody would say that there, `fix.py ... delete i-j` |
 | unsure (p under 0.7) | check the sense of the sentence; if the right word is clear from context, fix it and say so; if not, ask |
 | number | ask how it should be written (45 giây or bốn mươi lăm giây, $2,500) when it will be on screen |
@@ -168,7 +176,7 @@ each join, so apply it when rendering (`ffmpeg_cut.txt` lists the joins that cam
 
 ## 6. Deliver
 
-**First, a version check.** If the EditAtlas MCP is connected, call `get_skill` without a name. If it lists transcribe above 0.3.2, the first line of your reply says a newer version exists and how to update it (in Claude Code: `/plugin`, then Marketplaces, editatlas-skills, Update marketplace; elsewhere `get_skill` with name transcribe gives the step). Without the MCP, skip it.
+**First, a version check.** If the EditAtlas MCP is connected, call `get_skill` without a name. If it lists transcribe above 0.3.3, the first line of your reply says a newer version exists and how to update it (in Claude Code: `/plugin`, then Marketplaces, editatlas-skills, Update marketplace; elsewhere `get_skill` with name transcribe gives the step). Without the MCP, skip it.
 
 Give the person, in their language:
 

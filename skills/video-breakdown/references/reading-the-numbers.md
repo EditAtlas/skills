@@ -258,3 +258,82 @@ A transient with `near_visual` is likely a sound effect placed on that moment; o
 `near_visual` is likely the music. Drum hits and speech also make transients; the kind is a guess from brightness.
 Do not name a sound from these numbers. Suggest an EditAtlas sound for the moment instead (`search_sfx`), and say
 it is a suggestion.
+
+The audio block above has one tempo for the whole video. When the music changes, the grid fitted to the first track
+drifts off the second, and cuts that sit on the second track's beats read as off the grid. `listen.py` gives each
+music section its own tempo.
+
+## Listening (listen.py)
+
+`listen.py` decodes the sound at 22 kHz mono (the mean of the two channels: FFmpeg's own downmix reads a centred
+voice 3 dB louder) and, with demucs, splits it into voice (`vocals`) and music (`drums` + `bass` + `other`).
+
+How it was measured (2026-11-30, version 0.1.0): on a 61 s Chinese CapCut tutorial (a screen recording, a voice
+over pop music, then a 10 s hip-hop payoff) with htdemucs stems and a turbo transcript, against the prototype it
+replaced; and on the synthetic clip of the `lesson-sound` test case, whose sound is known exactly.
+
+| What | Tutorial | Synthetic clip (known answer) |
+|---|---|---|
+| voice | 54.1 s of 61.1 s; 4.7 Han characters a second; 12 pauses of 0.3 s or more; pitch median 143 Hz, -6.1 to +7.0 semitones | 7.0 s (with demucs) |
+| music under the voice | 11 dB under it, moving 5.3 dB, music at -25.3 dB: low and fixed, no ducking | not ducked; demucs bleed made it "maybe ducks" |
+| sections | changes at 37.9 s (-11 dB), 41.3 s (a song comes in), 51.0 s (+16 dB, 72 to 111 BPM), on the cut at 50.93 s | change at 8.9 s (true 9.0) |
+| tempo | 145.5 BPM teaching, 110.8 BPM payoff | 119.4 then 95.2 BPM (true 120 then 96) |
+| sudden sounds | the cartoon-like hit at 26.87 s first of 46, 208 ms off the beat | the hit at 5.34 s (true 5.37) first, 127 ms off |
+| picture moments | freeze on a beat (+48 ms), held 3.9 beats, cut on a beat (-6 ms) | not tested |
+
+- **Tempo.** librosa said 143.6 and 112.3 BPM. Both are steps of its 23 ms grid (the neighbours are 147.7 and
+  109.9); the beat times read off the drum stem in the payoff are 0.544 s apart (110.2 BPM), and an
+  autocorrelation over 8 beats gives 145.1 and 110.5. `listen.py` refines each tempo to 0.1 BPM with its phase.
+  It prefers the pulse nearer 120 BPM when the half or double is almost as strong, so a 144 BPM track is not given
+  as 72; a slow section can still come out doubled or halved (the song in 41 to 51 s came out 72.5).
+- **Sections** are where level, sound (spectrum shape) or harmony changes for good, at least 4 s apart, moved to
+  the biggest level step within 1 s. A section shorter than 4 s gets no tempo. On the mix without stems the voice
+  hides the music: the tutorial's mix gave 17.8, 52.9 and 56.5 s. Measure music on stems.
+- **Voice** is where the vocals stem is within 25 dB of its loud moments. Singing in the music lands in the vocals
+  stem too: the tutorial's "voice" ran into the payoff's song. A transcript line in another script (English
+  lyrics in a Chinese talk) is marked as maybe lyrics or another voice.
+- **Speaking rate** counts Han characters (or kana, hangul) for Chinese and Japanese, words otherwise, over the
+  seconds of voice. Around 4.5 to 5 Han characters a second is fast.
+- **Pitch** (librosa pyin, 65 to 500 Hz) counts only frames where the vocals stem is loud. A spread over 9
+  semitones between the 10th and 90th percentile reads as lively, under 5 as flat; singing widens it.
+- **Ducking** is measured in the longest section with voice: the music in the voice's pauses against under it (3 dB
+  or more: ducks), or, when it hardly pauses, the music level against the voice level second by second. A negative
+  correlation is only "maybe": voice that demucs leaves in the music stem does the same.
+- **Sudden sounds** are onsets in each music stem divided by that stem's own top 1 %, so a cartoon sound in the
+  bass or other stem shows next to louder drums. Kept: off the section's beat grid by more than 60 ms, or 1.8 times
+  its usual beat. Music notes come through as well (the tutorial's top 8 held one sound effect and seven music
+  hits): look at the picture at each time.
+- **CLAP names** (laion/clap-htsat-unfused) pick the closest of a fixed word list, even when none fits. Scored on
+  the whole window, the tutorial's cartoon hit was "pop music with singing" (0.98); 70 ms later, "a record scratch";
+  the prototype once had "a funny cartoon sound effect" (0.82). `listen.py` scores the words by how much they rise
+  at the event against the music 1 to 1.6 s around it: there it was "a slide whistle" (0.83), then "a funny cartoon
+  sound effect". The confidence says how far the first word beats the others in the list, not that it is right.
+  Report it as "suggested by CLAP, confidence 0.83" with what the picture shows.
+- **Picture moments** (`--visual`, `--breakdown`) are placed on their own section's grid; within 70 ms of a beat
+  is on it (two frames at 30 fps). A sound event within 0.1 s is the moment's own sound; none means only the music
+  plays there.
+
+| `listen.json` field | Meaning |
+|---|---|
+| `inputs`, `used`, `skipped` | what it had (stems, transcript) and what ran or was left out, with why |
+| `voice` | `speech_seconds`, pauses, `rate_per_second` and `rate_unit`, `sentences` (each with its rate), `pitch` |
+| `music.sections` | `from`, `to`, `bpm`, `beats`, `level_db`, `voice_level_db`, `music_under_voice_db`, `music_spread_db`, `ducks_db`, `suggested_by_clap` |
+| `music.changes` | `at`, `jump_db`, `words` (lifts, drops, tempo, the voice stops or starts) |
+| `music.under_voice` | the verdict on ducking, in words |
+| `sound_events` | `t`, `track` (the stem), `strength`, `on_beat`, `from_beat_ms`, `vs_beats`, `kind`, `during_voice`, `suggested_by_clap` |
+| `visual` | `name`, `t`, `nearest_beat`, `from_beat_ms`, `on_beat`, `beat_of_section`, `beats_since_previous`, `sound_event` |
+| `timeline_db` | music and voice level every 0.5 s |
+
+Search terms: `audio ducking`, `music lift`, `beat drop`, `cut on beat`, `freeze frame on beat`, `sound effect on
+text`, `cartoon sound effect`; `search_sfx` for a moment that has no sound of its own.
+
+### Screen recordings (frames.py --find-preview)
+
+An editing-app tutorial shows the effect inside the app's preview. `--find-preview` samples 48 frames, finds the
+app's still lines (rows and columns that never change), and ranks the areas between them by how often they change,
+their size and how much their median frame looks like a picture (detail and colour), since the timeline below also
+changes but is flat grey. On the tutorial above it found y 10 to 58 % at full width; by eye the preview is y 7 to
+55 %: the area takes in the app's time row under the preview and leaves out a still strip at its top. Check
+`preview.png`, and correct the numbers by eye when the area cuts into the picture or takes in the app. A recording
+that switches to a full-frame result (the payoff) still works, because pairs of samples in which nearly everything
+changes are left out.

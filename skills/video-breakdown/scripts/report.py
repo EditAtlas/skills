@@ -2,6 +2,7 @@
 
   report.py work/bd/breakdown.json work/bd/notes.json --out result/breakdown.md
   report.py ... --check-api            # also confirm every technique slug and sound id exists on EditAtlas
+  report.py ... --listen work/listen/listen.json   # add the measured sound: voice, music sections, hits, beat
 
 notes.json is yours: what you saw in each shot, the elements you named, the EditAtlas technique or sound for each,
 a recipe and what you did not check (format in references/notes-format.md). The script refuses notes that skip a
@@ -38,7 +39,12 @@ WORDS = {
            "median": "median shot", "per_min": "joins a minute", "beat": "tempo", "speech": "speech-like",
            "follow": "cuts follow the beat", "nofollow": "cuts do not follow a beat grid", "none": "no audio",
            "text": "Text on screen", "words": "Words", "font": "Font (free lookalikes, not confirmed)",
-           "fill": "Colour", "layer": "Layer", "entrance": "How it comes in"},
+           "fill": "Colour", "layer": "Layer", "entrance": "How it comes in",
+           "listen": "Sound, measured (not heard)", "voice": "Voice", "sections": "Music",
+           "from_to": "From-to", "tempo": "Tempo", "level": "Level", "change": "Change", "clap": "CLAP suggests",
+           "hits": "Sudden sounds off the beat", "moments": "Picture moments on the beat", "beat_off": "From the beat",
+           "sound_ev": "Own sound", "none_ev": "none", "listen_note": "Measured by listen.py; CLAP names are "
+           "suggestions with a confidence, and nobody has listened to the file."},
     "vi": {"title": "Phân tích video mẫu", "video": "Video", "format": "Khung hình", "shots": "Số cảnh",
            "pace": "Nhịp", "audio": "Âm thanh", "summary": "Tóm tắt", "shot_table": "Từng cảnh", "n": "#",
            "time": "Thời điểm", "len": "Dài", "in": "Vào cảnh bằng", "camera": "Camera (đo được)",
@@ -51,7 +57,12 @@ WORDS = {
            "median": "cảnh trung vị", "per_min": "lần chuyển mỗi phút", "beat": "tempo", "speech": "giống giọng nói",
            "follow": "điểm cắt theo beat", "nofollow": "điểm cắt không theo beat", "none": "không có tiếng",
            "text": "Chữ trên hình", "words": "Chữ", "font": "Font (font miễn phí trông giống, chưa xác nhận)",
-           "fill": "Màu", "layer": "Lớp", "entrance": "Cách xuất hiện"},
+           "fill": "Màu", "layer": "Lớp", "entrance": "Cách xuất hiện",
+           "listen": "Âm thanh, đo bằng số (chưa nghe bằng tai)", "voice": "Giọng", "sections": "Nhạc",
+           "from_to": "Từ-đến", "tempo": "Nhịp", "level": "Mức", "change": "Thay đổi", "clap": "CLAP gợi ý",
+           "hits": "Tiếng bất ngờ lệch phách", "moments": "Khoảnh khắc hình so với phách", "beat_off": "Lệch phách",
+           "sound_ev": "Tiếng riêng", "none_ev": "không có", "listen_note": "Đo bằng listen.py; tên do CLAP gợi ý "
+           "kèm độ tin, chưa ai nghe file này."},
 }
 
 
@@ -150,7 +161,48 @@ def esc(x):
     return str(x).replace("|", "\\|").replace("\n", " ")
 
 
-def render(bd, notes):
+def listen_section(ls, W):
+    """The measured sound from listen.json, short: voice, music sections, hits off the beat, picture moments."""
+    L = ["", f"## {W['listen']}", ""]
+    v = ls.get("voice")
+    if v:
+        parts = [f"{v['speech_seconds']} s / {v['of_seconds']} s"]
+        if v.get("rate_per_second") is not None:
+            parts.append(f"{v['rate_per_second']} {v['rate_unit']}")
+        if "pauses_over_0_3s" in v:
+            parts.append(f"{v['pauses_over_0_3s']} pauses >= 0.3 s")
+        if v.get("pitch"):
+            pt = v["pitch"]
+            parts.append(f"{pt['median_hz']} Hz, {pt['p10_p90_semitones'][0]:+.1f}..{pt['p10_p90_semitones'][1]:+.1f} st")
+        L += [f"**{W['voice']}:** {esc('; '.join(parts))}", ""]
+    mu = ls.get("music", {})
+    if mu.get("under_voice"):
+        L.append(f"**{W['sections']}:** {esc(mu['under_voice'])}")
+    L += ["", f"| {W['from_to']} | {W['tempo']} | {W['level']} | {W['clap']} |", "|---|---|---|---|"]
+    for sec in mu.get("sections", []):
+        clap = ", ".join(f"{n} ({p:.2f})" for n, p in (sec.get("suggested_by_clap") or [])[:2])
+        L.append(f"| {sec['from']}-{sec['to']} s | {sec['bpm'] or '-'} | {sec['level_db']} dB | {esc(clap)} |")
+    if mu.get("changes"):
+        L.append("")
+    for c in mu.get("changes", []):
+        L.append(f"- {W['change']} {c['at']} s: {esc(', '.join(c['words']))} ({c['jump_db']:+.1f} dB)")
+    hits = [e for e in ls.get("sound_events", []) if e.get("on_beat") is not True][:6]
+    if hits:
+        L += ["", f"**{W['hits']}:**", ""]
+        for e in hits:
+            clap = ", ".join(f"{n} ({p:.2f})" for n, p in (e.get("suggested_by_clap") or [])[:2])
+            off = f", {e['from_beat_ms']:+d} ms" if "from_beat_ms" in e else ""
+            L.append(f"- {e['t']} s: {esc(e['kind'])}{off}" + (f"; {W['clap']}: {esc(clap)}" if clap else ""))
+    if ls.get("visual"):
+        L += ["", f"| {W['moments']} | {W['at']} | {W['beat_off']} | {W['sound_ev']} |", "|---|---|---|---|"]
+        for x in ls["visual"]:
+            off = f"{x['from_beat_ms']:+d} ms" + (" (on)" if x.get("on_beat") else "") if "from_beat_ms" in x else "-"
+            L.append(f"| {esc(x['name'])} | {x['t']} s | {off} | {x['sound_event'] if x.get('sound_event') is not None else W['none_ev']} |")
+    L += ["", f"_{W['listen_note']}_"]
+    return L
+
+
+def render(bd, notes, ls=None):
     W = WORDS[notes.get("lang", "en")]
     f, p, a = bd["format"], bd["pacing"], bd["audio"]
     L = [f"# {W['title']}: {esc(notes.get('title') or Path(bd['video']).name)}", ""]
@@ -195,6 +247,8 @@ def render(bd, notes):
             font = esc(st["font"]) + (f" ({esc(', '.join(st['lookalikes']))})" if st.get("lookalikes") else "")
             L.append(f"| {fmt_t(e['at'])} | {esc(st['words'])} | {font} | {esc(st['fill'])} | {esc(st['layer'])} | "
                      f"{esc(st['entrance'])} |")
+    if ls:
+        L += listen_section(ls, W)
     L += ["", f"## {W['recipe']}", ""] + [f"{i}. {r}" for i, r in enumerate(notes.get("recipe", []), 1)]
     if notes.get("corrections"):
         L += ["", f"## {W['corrections']}", ""] + [f"- {c}" for c in notes["corrections"]]
@@ -211,6 +265,7 @@ def main():
     p.add_argument("--out", required=True, help="markdown file to write")
     p.add_argument("--check-api", nargs="?", const=SITE, default=None, metavar="URL",
                    help=f"confirm slugs and sound ids against the EditAtlas REST API (default {SITE})")
+    p.add_argument("--listen", help="listen.json from listen.py: adds the measured sound to the report")
     a = p.parse_args()
     bd, notes = read_json(a.breakdown), read_json(a.notes)
     issues = problems(bd, notes)
@@ -223,7 +278,7 @@ def main():
         sys.exit(1)
     out = Path(a.out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(render(bd, notes), encoding="utf-8")
+    out.write_text(render(bd, notes, read_json(a.listen) if a.listen else None), encoding="utf-8")
     n_t = sum(1 for e in notes["elements"] if e.get("technique"))
     print(f"{len(notes['elements'])} elements, {n_t} with an EditAtlas technique, "
           f"{sum(1 for e in notes['elements'] if (e.get('sfx') or {}).get('example_id'))} with a sound id")

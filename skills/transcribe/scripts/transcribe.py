@@ -30,6 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # also under python -I
 import align as aligner
 from captions import write_all, write_review
 from common import HOP, SR, clock, decode, die, envelope_db, probe, utf8_stdout, write_json
+import terms as term_lists
 
 MODEL_REPOS = {"small": "small", "medium": "medium", "turbo": "large-v3-turbo", "large-v3": "large-v3"}
 # A prompt written with fillers makes Whisper keep them instead of tidying them away.
@@ -265,6 +266,8 @@ def main():
     p.add_argument("--language", default="auto", help="vi, en, ... or auto")
     p.add_argument("--model", default="auto", choices=["auto", *MODEL_REPOS])
     p.add_argument("--names", default="", help="names, brands and terms spelled the right way, comma separated")
+    p.add_argument("--terms", default="", help="a term list checked after transcribing, such as capcut-zh "
+                                               "(references/terms/); never given to Whisper")
     p.add_argument("--verbatim", action="store_true", help="keep fillers (um, uh, ờ, ừm) and false starts")
     p.add_argument("--device", default="auto", choices=["auto", "cpu", "cuda"])
     p.add_argument("--align", default="auto", choices=["auto", "on", "off"],
@@ -324,6 +327,10 @@ def main():
     if a.align != "off" and lang in aligner.MODELS and (a.align == "on" or aligner.available(lang)):
         aligned = aligner.align(audio, words, segs, lang, fetch=a.align == "on")
     review = review_lists(words, env, segs, names, set(aligned["low_score"]) if aligned else ())
+    found_terms = []
+    if a.terms:
+        found_terms = term_lists.suggestions(words, term_lists.load(a.terms), a.terms)
+        review, _ = term_lists.merge(review, found_terms)
     if duration - words[-1]["end"] < 0.15:
         # The file may stop mid-word (a clip cut from a longer video); a caption should not pretend the word is whole.
         review.append({"i": len(words) - 1, "why": "speech runs to the very end of the file: the last word may be cut off"})
@@ -333,7 +340,8 @@ def main():
         "source": str(src), "duration": round(duration, 3), "language": lang,
         "language_probability": round(detected[1], 3) if detected else None, "model": name, "device": dev,
         "settings": {"verbatim": a.verbatim, "prompt": prompt, "names": names, "vad_min_silence_ms": 500,
-                     "previous_text": lang in CONTEXT, "align": a.align}, "checked": False,
+                     "previous_text": lang in CONTEXT, "align": a.align,
+                     "terms": a.terms or None}, "checked": False,
         "alignment": {k: v for k, v in aligned.items() if k != "low_score"} if aligned else None,
         "words": words, "segments": segs, "review": review,
     }
@@ -358,6 +366,9 @@ def main():
               f"(align.py --fetch {lang}, {aligner.MODELS[lang]['size']}; ask first)")
     print(f"words: {len(words)}, mean confidence {mean_p:.2f}, unsure {low} ({low / len(words):.0%}); words cover {speech:.1f} s of {duration:.1f} s")
     print(f"review: {len(review)} items -> {out / 'review.md'}")
+    if a.terms:
+        print(f"terms ({a.terms}): {len(found_terms)} item(s), {sum(1 for r in found_terms if r.get('fix'))} with a "
+              "suggested fix; fix.py ... names applies them after a look")
     heard = fold(" ".join(w["w"] for w in words))
     for name in names:
         if fold(name) not in heard and not any(r.get("fix", "").startswith(name) for r in review):

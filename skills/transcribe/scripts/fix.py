@@ -6,7 +6,8 @@
   fix.py work/transcript/transcript.json set 12-13 "EditAtlas" # two heard words become one, first start to last end
   fix.py work/transcript/transcript.json delete 97-110         # words nobody said (an invented line)
   fix.py work/transcript/transcript.json ok 45                 # the word in review item 45 is right as it is
-  fix.py work/transcript/transcript.json names                 # apply every "looks like the name" suggestion
+  fix.py work/transcript/transcript.json names                 # apply every suggested fix (names, and terms below)
+  fix.py work/transcript/transcript.json terms capcut-zh       # flag words that look like misheard terms of a field
   fix.py work/transcript/transcript.json checked               # the person confirmed it: templates may use it
 
 Word numbers start at 0, as in review.md. Every change is logged in the file's "edits" list, review items that
@@ -19,6 +20,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # also under python -I
 from captions import text_of, write_all, write_review
 from common import clock, die, read_json, utf8_stdout, write_json
+import terms as term_lists
 
 
 def span(text, n):
@@ -68,7 +70,7 @@ def main():
     utf8_stdout()
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("transcript")
-    p.add_argument("action", choices=["review", "show", "set", "delete", "ok", "names", "checked"])
+    p.add_argument("action", choices=["review", "show", "set", "delete", "ok", "names", "terms", "checked"])
     p.add_argument("args", nargs="*")
     a = p.parse_args()
     t = read_json(a.transcript)
@@ -124,6 +126,18 @@ def main():
             new = [{"w": r["fix"], "start": t["words"][i]["start"], "end": t["words"][j]["end"], "p": 1.0}]
             replace(t, i, j, new, {"set": [i, j], "from": old, "to": r["fix"], "by": "names"})
             print(f"{i}-{j}: {old!r} -> {r['fix']!r}")
+    elif a.action == "terms":
+        if len(a.args) != 1:
+            die("terms needs a list name or file: terms capcut-zh (lists are in references/terms/)")
+        found = term_lists.suggestions(words, term_lists.load(a.args[0]), a.args[0])
+        t["review"], added = term_lists.merge(t.get("review", []), found)
+        t.setdefault("settings", {})["terms"] = a.args[0]
+        print(f"{added} review item(s) from the term list {a.args[0]}, "
+              f"{sum(1 for r in found if r.get('fix'))} with a suggested fix (apply them with names, after a look)")
+        for r in found:
+            i, j = r["i"], r.get("to", r["i"])
+            print(f"  {i if i == j else f'{i}-{j}'}  {clock(words[i]['start'])}  {text_of(words[i:j + 1])!r}  {r['why']}"
+                  + (f"  -> {r['fix']!r}" if r.get("fix") else ""))
     elif a.action == "ok":
         if len(a.args) != 1:
             die("ok needs the word number of a review item: ok 45")

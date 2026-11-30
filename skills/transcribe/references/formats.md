@@ -13,7 +13,7 @@ Times are seconds from the start of the file, rounded to milliseconds. Text is U
   "model": "turbo",
   "device": "cpu",
   "settings": {"verbatim": false, "prompt": null, "names": ["Minh Anh", "EditAtlas"], "vad_min_silence_ms": 500,
-               "previous_text": true, "align": "auto"},
+               "previous_text": true, "align": "auto", "terms": null},
   "checked": false,
   "alignment": null,
   "words": [
@@ -34,6 +34,7 @@ Times are seconds from the start of the file, rounded to milliseconds. Text is U
 ```
 
 - `words[].w` keeps the punctuation Whisper attached ("chào,"). In Vietnamese a word is a syllable.
+- `settings.terms` names the term list checked after transcribing (`--terms` or `fix.py ... terms`), or null.
 - `p` is Whisper's own probability for the word, 0–1; under 0.7 is listed for review. A corrected word gets `p` 1.0.
 - `alignment` is null when Whisper's own word times were kept (no alignment model for the language, or `--align off`).
   When `align.py` re-timed the words it reads

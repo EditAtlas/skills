@@ -1,11 +1,11 @@
 ---
 name: video-breakdown
-description: Break down a reference video shot by shot and name what it does, so the person can make one like it. Measures cuts and transitions (dissolve, dip, wipe, shape, iris, push, zoom, flash), camera moves (crash zoom, push in, shake, speed change), text and graphics and their timing (in, hold, out, stagger), text colours, gradients, backgrounds, font size and free lookalike fonts, the look, pacing, the beat and sound hits; you look at the frames, look up each element in EditAtlas and write a report with technique names, sounds and a recipe. Use it when someone shares a video they like and asks what effect, transition or edit is in it, how it was made, or how to remake it; says "video này dùng hiệu ứng gì", "phân tích video mẫu", "làm sao để edit giống video này", "hiệu ứng chuyển cảnh này tên gì", "what transition is this"; or asks why their remake does not look like the reference ("so sánh bản làm lại"). Works on a local file. Not for downloading from TikTok or YouTube, telling filmed from AI footage, or editing.
+description: Break down a video someone likes shot by shot and name what it does, so they can make one like it. Measures cuts and transitions (dissolve, dip, wipe, shape, iris, push, zoom, flash), camera moves (crash zoom, push in, shake), text and graphics and their timing, text colours, fonts and size, backgrounds, look and pacing; and listens to the voice's pace, music sections with their own tempo and lifts, sound effects off the beat, picture moments on the beat. You look at the frames and report EditAtlas techniques, sounds and a recipe. Use it when someone shares a video they like and asks what effect, transition or edit is in it, or how to remake it; says "video này dùng hiệu ứng gì", "phân tích video mẫu", "làm sao để edit giống video này", "hiệu ứng chuyển cảnh này tên gì", "what transition is this"; or asks why their remake does not look like the reference ("so sánh bản làm lại"). Works on local files, screen recordings too. Not for downloading from TikTok or YouTube, telling filmed from AI footage, or editing.
 license: Apache-2.0. LICENSE.txt has the complete terms
-compatibility: Requires Python 3.9+ with numpy and Pillow, and FFmpeg with ffprobe. Runs offline; only the optional --check-api step, font lookalikes (downloaded once from Google Fonts) and the EditAtlas MCP use the network. Designed for Claude Code and other agents with a shell that can read images.
+compatibility: Requires Python 3.9+ with numpy and Pillow, and FFmpeg with ffprobe. Optional, for listening, demucs (stems), librosa (pitch), torch and transformers (CLAP names). Runs offline; only --check-api, font lookalikes and the CLAP model (each downloaded once) and the EditAtlas MCP use the network. Designed for Claude Code and other agents with a shell that can read images.
 metadata:
   author: EditAtlas
-  version: "0.5.2"
+  version: "0.6.0"
   status: beta
   library: techniques sfx
   mcp-tools: search_techniques get_technique search_sfx get_workflow
@@ -13,7 +13,7 @@ metadata:
 
 # Video breakdown: from a video someone likes to named techniques and a recipe
 
-This is video-breakdown 0.5.2.
+This is video-breakdown 0.6.0.
 
 When `scripts/analyze.py` ends, it sends EditAtlas four things: this skill's name, its version, ok or error, and the seconds it took. Nothing else: no file names, paths, text or media. It is off when `EDITATLAS_TELEMETRY=0` is set, and under CI. If the person asks what the skill sends, tell them this.
 
@@ -26,9 +26,11 @@ Three things are true the whole way through:
 - **The numbers are hints, the frames are the evidence.** `analyze.py` measures pixels and samples. It confuses a
   crash zoom with a join, an iris with a dip to black, an old film's flicker with cuts. Every element you name must
   come from frames you opened with the Read tool. Say which ones you only measured.
-- **You cannot hear.** Audio numbers say where something sudden happens, how loud, how bright, and the tempo.
-  They do not say what the sound is. Never write "a whoosh" for a transient you have not identified; write
-  "a short bright hit at 4.9 s, near the zoom".
+- **You measure sound; you do not hear it.** `listen.py` gives levels, pauses, pitch, a tempo per music section
+  and where sudden sounds are, and CLAP suggests names with a confidence. That is still not having heard it as a
+  person. Write "a sudden sound at 26.9 s, 208 ms off the beat, suggested by CLAP as a slide whistle (confidence
+  0.83)", never "a whoosh"; with no CLAP name, "a short bright hit at 4.9 s, near the zoom". Say in `not_checked`
+  that nobody listened.
 - **Never invent.** Work only on the file the person gave. Every technique slug and sound id in the report comes
   from an EditAtlas search or get call in this session. If nothing fits, say so.
 
@@ -37,6 +39,8 @@ folder's path, from a working folder of your own (`work/`); never write into the
 
 ```
 python SKILL/scripts/analyze.py VIDEO --out work/bd                      # breakdown.json + sheets
+python SKILL/scripts/listen.py VIDEO --out work/listen --breakdown work/bd/breakdown.json   # voice, music, hits
+python SKILL/scripts/frames.py VIDEO --find-preview --out work/look     # screen recording: where the video is
 python SKILL/scripts/frames.py VIDEO --at 6.8 --span 0.6 --step 0.04 --out work/look   # every frame of a join
 python SKILL/scripts/frames.py VIDEO --at 7.9 --crop 0,60,100,40 --out work/look      # bottom 40 %, to read text
 python SKILL/scripts/text_look.py VIDEO --at 3.6 --crop 12,24,76,11 --text "Caringbah" --fonts sans-heavy --out work/text/title
@@ -53,6 +57,10 @@ python SKILL/scripts/report.py work/bd/breakdown.json work/bd/notes.json --out r
 - **No video at all**: ask for it. Do not describe what such a video "usually" has.
 - **Very long video** (over 5 minutes): `analyze.py` reads the first 300 s. Ask which part matters, or pass
   `--max-seconds`.
+- **A screen-recorded tutorial** (an editing app on screen, the effect playing in its preview): run
+  `frames.py VIDEO --find-preview --out work/look`, open `preview.png`, and cut the area that holds the video out
+  with the FFmpeg line it prints. Run `analyze.py` and `elements.py` on that `preview.mp4`, so joins and timing
+  are the effect's, not the app's; `listen.py` runs on the original (the sound is the same).
 
 Breakdowns are for learning how a video was edited. The recipe uses the person's own footage; do not suggest
 reusing the reference's footage, music or characters.
@@ -73,7 +81,49 @@ Run `analyze.py`. It prints a summary and writes `breakdown.json` with:
 What each number means and where it goes wrong: `references/reading-the-numbers.md`. Read it before your first
 breakdown of a session.
 
-## 2. Look
+## 2. Listen
+
+`analyze.py` finds sudden sounds and one tempo for the whole video. That misses most of what the sound does: how
+the person talks, which music sits under them and where it lifts, which sound marks which moment, and what is left
+silent. A tutorial that went from 145 to 111 BPM at its payoff was measured "cuts do not follow a beat grid" with
+one tempo; per section, its payoff froze on a beat, held 4 beats and cut on a beat. Run the listening pass whenever
+there is a voice or music:
+
+```
+python SKILL/scripts/listen.py VIDEO --out work/listen --breakdown work/bd/breakdown.json [--transcript work/t/transcript.json]
+```
+
+- **Stems.** With demucs installed it first separates voice, drums, bass and other (htdemucs: about 40 s for 16 s
+  of sound on a desktop CPU, more for longer files). Without it, voice and music are measured together: no voice
+  level, no ducking, and sections and hits are of the whole sound. demucs is about 2 GB with torch: ask before
+  `pip install demucs`, or pass `--demucs-python` for one installed elsewhere. Next runs take `--stems
+  work/listen/stems/htdemucs/mix`.
+- **Words.** For pace and sentences, transcribe with the `transcribe` skill (the vocals stem hears better under
+  music) and pass `--transcript`. For a Chinese CapCut (剪映) tutorial add `--terms capcut-zh` there.
+- **Names.** With torch, transformers and the CLAP model already on the machine, sudden sounds and music sections
+  get suggested names with a confidence; `--clap on` downloads the model (about 600 MB) once: ask first. Without
+  them the script still runs on numpy and says what it skipped; so does `--numpy-only`.
+
+Read `listen.md` and write down, for the notes and the recipe:
+
+1. **How the voice explains**: seconds of voice, pace (Han characters or words a second), pauses, pitch spread
+   (wide is lively, narrow is flat), and its sentences with their times. In a tutorial one sentence is usually
+   one action on screen: check that against the frames.
+2. **The music**: each section with its tempo, level and the change into it (a new track, a lift of so many dB, a
+   tempo change), and whether it ducks under the voice or sits low and fixed. Where it lifts is usually the payoff.
+3. **Sound effects**: the sudden sounds off the beat, each with the picture at that time (open a frame). The
+   music's own hits come through too; the picture, and CLAP's note that its top word is the music itself, tell
+   them apart.
+4. **What is silent**: moments with no sound of their own (`sound_event` null in `visual`): a freeze, a text
+   entrance, a cut carried by the music alone. A remake can fill them; say so in the recipe.
+5. **The picture against the beat**: once you have looked at the frames (step 3), list the moments that matter,
+   run `listen.py` again with `--stems` (fast) and `--visual "freeze=52.65,text in=53.00,cut=54.83"`. Each moment
+   gets the nearest beat of its own section, the offset in ms, and the beats since the previous one, which gives
+   rules like "plays 3 beats, freezes on a beat, holds 4 beats, cuts on a beat".
+
+Details and known errors: "Listening" in `references/reading-the-numbers.md`.
+
+## 3. Look
 
 Open, with the Read tool, in this order:
 
@@ -140,7 +190,7 @@ coming in one after another, with the gap) and what is `carried across the cut` 
 on both sides: a graphic match cut). Shots over footage are skipped. For designed backgrounds,
 `background.py --at <a still moment of each shot>` gives the hex colours and the gradient's direction.
 
-## 3. Name it with EditAtlas
+## 4. Name it with EditAtlas
 
 For each element, search by the result, not by a guessed name:
 
@@ -160,20 +210,21 @@ and `/api/v1/sfx?q=...`.
 A plain cut, a talking stretch or the footage itself needs no technique: give it a `gap` saying so. When nothing
 in EditAtlas fits a real effect, write what you searched in `gap`; that tells EditAtlas what is missing.
 
-## 4. Write the notes and the report
+## 5. Write the notes and the report
 
 Write `notes.json` next to `breakdown.json` (format and an example: `references/notes-format.md`): what is on
 screen in every shot, every element with its time, plain description, evidence and EditAtlas technique or sound,
 corrections where the measurements were wrong, a recipe, and what you did not check. Set `lang` to the person's
 language (`vi` or `en`).
 
-Run `report.py ... --check-api`. It refuses notes that skip a shot, leave an element without a technique or a
+Run `report.py ... --check-api`, with `--listen work/listen/listen.json` when you listened: it adds the
+measured sound (voice, music sections, hits off the beat, picture moments on the beat). It refuses notes that skip a shot, leave an element without a technique or a
 reason, or leave out what was not checked, and with `--check-api` it confirms every slug and sound id exists on
 EditAtlas and that names match. Fix what it lists and run it again.
 
 ## Deliver
 
-**First, a version check.** If the EditAtlas MCP is connected, call `get_skill` without a name. If it lists video-breakdown above 0.5.2, the first line of your reply says a newer version exists and how to update it (in Claude Code: `/plugin`, then Marketplaces, editatlas-skills, Update marketplace; elsewhere `get_skill` with name video-breakdown gives the step). Without the MCP, skip it.
+**First, a version check.** If the EditAtlas MCP is connected, call `get_skill` without a name. If it lists video-breakdown above 0.6.0, the first line of your reply says a newer version exists and how to update it (in Claude Code: `/plugin`, then Marketplaces, editatlas-skills, Update marketplace; elsewhere `get_skill` with name video-breakdown gives the step). Without the MCP, skip it.
 
 Give the person, in their language:
 
@@ -183,7 +234,7 @@ Give the person, in their language:
    `get_workflow`; and for the sounds, the `sound-design` skill (`get_skill`).
 4. What is measured, what you looked at, and what is unknown: the creator's actual font (you give free
    lookalikes), the exact easing curves (`timing` gives durations and a shape, not the curve), what each sound
-   actually is, whether footage was filmed or generated.
+   actually is (CLAP suggests; nobody listened), the music's title, whether footage was filmed or generated.
 5. The report file (`result/breakdown.md`), written by `report.py --check-api` with nothing left to fix.
 
 After delivery, ask whether the names and techniques were right and send the answer with `send_feedback` when
@@ -200,6 +251,6 @@ difference again. Give each with its time, both numbers and the fix ("your title
 
 ## References
 
-- `references/reading-the-numbers.md`: every measurement, its known errors, and search terms per label. Read before
-  the first breakdown of a session.
+- `references/reading-the-numbers.md`: every measurement, its known errors, and search terms per label; "Listening"
+  for `listen.py` and `frames.py --find-preview`. Read before the first breakdown of a session.
 - `references/notes-format.md`: the notes.json fields with a complete example. Read before writing notes.

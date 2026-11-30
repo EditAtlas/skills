@@ -92,7 +92,7 @@
     {
       "name": "transcribe",
       "description": "Transcribe the speech in a video or audio file on the person's own machine with Whisper (faster-whisper), with a time for every word, then check it, write SRT/VTT subtitles, and list what an edit could cut (long silences, filler words like um, uh, ờ, ừm, and repeated takes). The checked word-level transcript is what EditAtlas caption techniques, silence and filler removal, retake selection and every template's verified_transcript input need. Use it whenever someone wants a transcript, subtitles, captions or an SRT from a video; asks to \"trích lời\", \"lấy lời thoại\", \"chuyển giọng nói thành chữ\", \"làm phụ đề\", \"làm sub\", \"cắt khoảng lặng\", \"bỏ ờ ừm\", \"speech to text\", \"Whisper\"; or starts an EditAtlas edit that needs word times, even if they never say \"transcript\". Installs Whisper only after asking. Not for translating, cleaning up audio, separating a voice from music, or making a voice.",
-      "version": "0.3.2",
+      "version": "0.3.3",
       "status": "beta",
       "libraries": [
         "techniques",
@@ -114,8 +114,8 @@
     },
     {
       "name": "video-breakdown",
-      "description": "Break down a reference video shot by shot and name what it does, so the person can make one like it. Measures cuts and transitions (dissolve, dip, wipe, shape, iris, push, zoom, flash), camera moves (crash zoom, push in, shake, speed change), text and graphics and their timing (in, hold, out, stagger), text colours, gradients, backgrounds, font size and free lookalike fonts, the look, pacing, the beat and sound hits; you look at the frames, look up each element in EditAtlas and write a report with technique names, sounds and a recipe. Use it when someone shares a video they like and asks what effect, transition or edit is in it, how it was made, or how to remake it; says \"video này dùng hiệu ứng gì\", \"phân tích video mẫu\", \"làm sao để edit giống video này\", \"hiệu ứng chuyển cảnh này tên gì\", \"what transition is this\"; or asks why their remake does not look like the reference (\"so sánh bản làm lại\"). Works on a local file. Not for downloading from TikTok or YouTube, telling filmed from AI footage, or editing.",
-      "version": "0.5.2",
+      "description": "Break down a video someone likes shot by shot and name what it does, so they can make one like it. Measures cuts and transitions (dissolve, dip, wipe, shape, iris, push, zoom, flash), camera moves (crash zoom, push in, shake), text and graphics and their timing, text colours, fonts and size, backgrounds, look and pacing; and listens to the voice's pace, music sections with their own tempo and lifts, sound effects off the beat, picture moments on the beat. You look at the frames and report EditAtlas techniques, sounds and a recipe. Use it when someone shares a video they like and asks what effect, transition or edit is in it, or how to remake it; says \"video này dùng hiệu ứng gì\", \"phân tích video mẫu\", \"làm sao để edit giống video này\", \"hiệu ứng chuyển cảnh này tên gì\", \"what transition is this\"; or asks why their remake does not look like the reference (\"so sánh bản làm lại\"). Works on local files, screen recordings too. Not for downloading from TikTok or YouTube, telling filmed from AI footage, or editing.",
+      "version": "0.6.0",
       "status": "beta",
       "libraries": [
         "techniques",
@@ -127,14 +127,14 @@
         "search_sfx",
         "get_workflow"
       ],
-      "compatibility": "Requires Python 3.9+ with numpy and Pillow, and FFmpeg with ffprobe. Runs offline; only the optional --check-api step, font lookalikes (downloaded once from Google Fonts) and the EditAtlas MCP use the network. Designed for Claude Code and other agents with a shell that can read images.",
+      "compatibility": "Requires Python 3.9+ with numpy and Pillow, and FFmpeg with ffprobe. Optional, for listening, demucs (stems), librosa (pitch), torch and transformers (CLAP names). Runs offline; only --check-api, font lookalikes and the CLAP model (each downloaded once) and the EditAtlas MCP use the network. Designed for Claude Code and other agents with a shell that can read images.",
       "license": "Apache-2.0. LICENSE.txt has the complete terms",
       "path": "skills/video-breakdown",
       "url": "https://github.com/EditAtlas/skills/tree/main/skills/video-breakdown",
       "plugin": "video-breakdown",
       "install_claude_code": "/plugin install video-breakdown@editatlas-skills",
       "download_zip": "https://github.com/EditAtlas/skills/releases/latest/download/video-breakdown.zip",
-      "eval_cases": 8
+      "eval_cases": 9
     },
     {
       "name": "video-check",
