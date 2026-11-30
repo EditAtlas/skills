@@ -1,11 +1,11 @@
 ---
 name: video-breakdown
-description: Break down a video someone likes shot by shot and name what it does, so they can make one like it. Measures cuts and transitions (dissolve, dip, wipe, shape, iris, push, zoom, flash), camera moves (crash zoom, push in, shake), text and graphics and their timing, text colours, fonts and size, backgrounds, look and pacing; and listens to the voice's pace, music sections with their own tempo and lifts, sound effects off the beat, picture moments on the beat. You look at the frames and report EditAtlas techniques, sounds and a recipe. Use it when someone shares a video they like and asks what effect, transition or edit is in it, or how to remake it; says "video này dùng hiệu ứng gì", "phân tích video mẫu", "làm sao để edit giống video này", "hiệu ứng chuyển cảnh này tên gì", "what transition is this"; or asks why their remake does not look like the reference ("so sánh bản làm lại"). Works on local files, screen recordings too. Not for downloading from TikTok or YouTube, telling filmed from AI footage, or editing.
+description: Break down a video someone likes shot by shot and name what it does, to make one like it. Measures cuts and transitions (dissolve, dip, wipe, shape, iris, push, zoom, flash), camera moves, text and graphics and their timing, text colours, fonts and size, backgrounds, look and pacing; strips or tiles that change one at a time (钢琴卡点 photo strips); and listens to the voice's pace, music sections with their own tempo and lifts, sound effects off the beat, picture moments on the beat. You look at the frames and report EditAtlas techniques, sounds and a recipe. Use it when someone shares a video they like and asks what effect, transition or edit is in it, or how to remake it; says "video này dùng hiệu ứng gì", "phân tích video mẫu", "làm sao để edit giống video này", "hiệu ứng chuyển cảnh này tên gì", "what transition is this"; or asks why their remake does not look like the reference. Works on local files and screen recordings. Not for downloading from TikTok or YouTube, telling filmed from AI footage, or editing.
 license: Apache-2.0. LICENSE.txt has the complete terms
 compatibility: Requires Python 3.9+ with numpy and Pillow, and FFmpeg with ffprobe. Optional, for listening, demucs (stems), librosa (pitch), torch and transformers (CLAP names). Runs offline; only --check-api, font lookalikes and the CLAP model (each downloaded once) and the EditAtlas MCP use the network. Designed for Claude Code and other agents with a shell that can read images.
 metadata:
   author: EditAtlas
-  version: "0.6.0"
+  version: "0.7.0"
   status: beta
   library: techniques sfx
   mcp-tools: search_techniques get_technique search_sfx get_workflow
@@ -13,7 +13,7 @@ metadata:
 
 # Video breakdown: from a video someone likes to named techniques and a recipe
 
-This is video-breakdown 0.6.0.
+This is video-breakdown 0.7.0.
 
 When `scripts/analyze.py` ends, it sends EditAtlas four things: this skill's name, its version, ok or error, and the seconds it took. Nothing else: no file names, paths, text or media. It is off when `EDITATLAS_TELEMETRY=0` is set, and under CI. If the person asks what the skill sends, tell them this.
 
@@ -45,6 +45,7 @@ python SKILL/scripts/frames.py VIDEO --at 6.8 --span 0.6 --step 0.04 --out work/
 python SKILL/scripts/frames.py VIDEO --at 7.9 --crop 0,60,100,40 --out work/look      # bottom 40 %, to read text
 python SKILL/scripts/text_look.py VIDEO --at 3.6 --crop 12,24,76,11 --text "Caringbah" --fonts sans-heavy --out work/text/title
 python SKILL/scripts/elements.py VIDEO --out work/el                    # motion graphics: each element in, hold, out
+python SKILL/scripts/regions.py VIDEO --out work/rg                     # strips or tiles that change one at a time
 python SKILL/scripts/background.py VIDEO --at 1.2,4.0 --out work/bg     # flat, gradient or radial background, hex
 python SKILL/scripts/compare.py REFERENCE REMAKE --out work/compare      # what a remake does differently
 python SKILL/scripts/report.py work/bd/breakdown.json work/bd/notes.json --out result/breakdown.md --check-api
@@ -95,14 +96,17 @@ python SKILL/scripts/listen.py VIDEO --out work/listen --breakdown work/bd/break
 
 - **Stems.** With demucs installed it first separates voice, drums, bass and other (htdemucs: about 40 s for 16 s
   of sound on a desktop CPU, more for longer files). Without it, voice and music are measured together: no voice
-  level, no ducking, and sections and hits are of the whole sound. demucs is about 2 GB with torch: ask before
-  `pip install demucs`, or pass `--demucs-python` for one installed elsewhere. Next runs take `--stems
-  work/listen/stems/htdemucs/mix`.
+  level, no ducking, and sections and hits are of the whole sound. It finds demucs in this Python, in
+  `EDITATLAS_DEMUCS_PYTHON`, behind a `demucs` command on PATH, or in a venv named `demucs` (pipx, `~/.venvs`,
+  conda); `used` in `listen.json` says which. demucs is about 2 GB with torch: if none is found, ask before
+  `pip install demucs`, or pass `--demucs-python`. Next runs take `--stems work/listen/stems/htdemucs/mix`.
 - **Words.** For pace and sentences, transcribe with the `transcribe` skill (the vocals stem hears better under
   music) and pass `--transcript`. For a Chinese CapCut (剪映) tutorial add `--terms capcut-zh` there.
 - **Names.** With torch, transformers and the CLAP model already on the machine, sudden sounds and music sections
-  get suggested names with a confidence; `--clap on` downloads the model (about 600 MB) once: ask first. Without
-  them the script still runs on numpy and says what it skipped; so does `--numpy-only`.
+  get suggested names with a confidence. The model is looked for in `HF_HOME`, `HF_HUB_CACHE`,
+  `EDITATLAS_HF_HOME` and `~/.cache/huggingface`; `--clap on` downloads it (about 600 MB) once: ask first. Without
+  them the script still runs on numpy and says what it skipped; so does `--numpy-only`. Read `skipped` before you
+  report: a missing stem or name is a gap to say, not silence in the video.
 
 Read `listen.md` and write down, for the notes and the recipe:
 
@@ -190,6 +194,37 @@ coming in one after another, with the gap) and what is `carried across the cut` 
 on both sides: a graphic match cut). Shots over footage are skipped. For designed backgrounds,
 `background.py --at <a still moment of each shot>` gives the hex colours and the gradient's direction.
 
+### Parts that change on their own
+
+Some edits split the frame into strips or tiles and change them one at a time: photo strips that flip on piano
+notes (钢琴卡点闪白), split screens, grid collages. `analyze.py` measures the whole frame, so these read as stray
+wipes, jump cuts or flashes a few tenths of a second apart. When the overview shows strips or tiles, or the joins
+come thick and short over one stretch, run:
+
+```
+python SKILL/scripts/regions.py VIDEO --start 69 --end 81.3 --crop 0,4,100,48 --out work/rg
+```
+
+`--start`/`--end` cover the effect only; `--crop` is the one `frames.py --find-preview` prints, for a screen
+recording. It finds the parts from the still gaps between them (`--cols`, `--rows` or `--grid 3x2` when it cannot)
+and prints, per part: each change (white flash with its frames, cut, reveal from black, cut to black), every part
+changing together, the order of each round (3,5,7,2,4,6,1), the spacing, the main colour each round brings and how
+far the rounds differ (spread), and with sound, how far the changes sit from the sound's onsets and from the beat
+grid, against what a random time would get.
+
+Open `map.png` (the parts, numbered) and `rounds.png` (one frame mid-round, two pictures side by side), and
+`frames.py --step 0.033` across one change to see the flash. Put in the notes:
+
+1. The layout: how many parts, gap width and colour, and whether the whole picture lines up across them (one
+   face cut in strips) or each part has its own.
+2. Each change's look (flash frames, cut, fade) and whether it touches only that part or the whole frame.
+3. The order of each round and whether it repeats; the spacing.
+4. The timing: "follows the notes" only when the changes sit much closer to the onsets than a random time would;
+   a steady lead of one or two frames is a choice (the flash comes first), give it in ms. Fast music has an onset
+   every few tenths of a second, so check the chance figure before you claim sync.
+5. The colour: each round's main colour and the spread. A spread near 0 means the pictures look alike and the
+   effect barely shows; tell the person to pick pictures that differ (a spread of 0.5 or more measured well).
+
 ## 4. Name it with EditAtlas
 
 For each element, search by the result, not by a guessed name:
@@ -224,7 +259,7 @@ EditAtlas and that names match. Fix what it lists and run it again.
 
 ## Deliver
 
-**First, a version check.** If the EditAtlas MCP is connected, call `get_skill` without a name. If it lists video-breakdown above 0.6.0, the first line of your reply says a newer version exists and how to update it (in Claude Code: `/plugin`, then Marketplaces, editatlas-skills, Update marketplace; elsewhere `get_skill` with name video-breakdown gives the step). Without the MCP, skip it.
+**First, a version check.** If the EditAtlas MCP is connected, call `get_skill` without a name. If it lists video-breakdown above 0.7.0, the first line of your reply says a newer version exists and how to update it (in Claude Code: `/plugin`, then Marketplaces, editatlas-skills, Update marketplace; elsewhere `get_skill` with name video-breakdown gives the step). Without the MCP, skip it.
 
 Give the person, in their language:
 

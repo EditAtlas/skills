@@ -265,6 +265,12 @@ music section its own tempo.
 
 ## Listening (listen.py)
 
+Onset times (0.7.0): the 1024-sample frames used for onsets, beats and hits are padded so frame i starts at the
+attack it holds. Before 0.7.0 every onset, beat and sudden sound in `analyze.py` and `listen.py` read about 36 ms
+early (plucks at 0.5, 1.234 and 2.0 s read 0.464, 1.196 and 1.962 s; now 0.499, 1.242 and 2.009 s), so cuts and
+picture moments read up to a frame late against the beat. The `lesson-sound` hit at 5.37 s now reads 5.38 s
+(was 5.34 s). Older reports carry that offset.
+
 `listen.py` decodes the sound at 22 kHz mono (the mean of the two channels: FFmpeg's own downmix reads a centred
 voice 3 dB louder) and, with demucs, splits it into voice (`vocals`) and music (`drums` + `bass` + `other`).
 
@@ -337,3 +343,40 @@ changes but is flat grey. On the tutorial above it found y 10 to 58 % at full wi
 `preview.png`, and correct the numbers by eye when the area cuts into the picture or takes in the app. A recording
 that switches to a full-frame result (the payoff) still works, because pairs of samples in which nearly everything
 changes are left out.
+
+## Parts that change on their own (regions.py)
+
+`regions.py` reads the chosen stretch at the video's own frame rate, 540 px wide. It finds the parts from still
+lines (columns and rows whose pixels never change: the gaps, of any colour), trims still margins around them
+(titles, bars, a black frame), and on a screen recording whose app bars split the frame into rows, looks for
+columns inside the busiest row. Each part is read as a 4 x 8 grid of mean colours from its inner area (an eighth
+trimmed off each side, so a gap's edge does not count).
+
+- **Kinds.** White: the part's mean is 222 or brighter with little colour. A change into white is a flash; its
+  first frame may still be on its way up, so a step followed by white within two frames is one flash, timed from
+  the step. Black: 22 or darker. Otherwise a step larger than the threshold (14, or six times the usual step) is a
+  cut, a reveal (from black) or a cut to black. For 3 frames after a change the part is left to settle.
+- **Rounds** are the k-th change of each part. A part that changes twice before the others finish puts its second
+  change in the next round, so check the order against `rounds.png` when a round says "not every part".
+- **Timing.** Onsets come from the video's own sound (spectral flux, as `listen.py`), beats from its tempo. For each
+  change: the nearest onset and the nearest beat, in ms (positive: the picture comes first). The chance figure is
+  the share of random times that fall within 50 ms of an onset: fast music often has one every 0.3 s, so 50 % is
+  normal. "Within 50 ms of that lead" counts changes that keep the median lead: an editor who puts the flash one or
+  two frames before the note scores low on "within 50 ms of the sound" and high there.
+- **Colour.** The main hue of the new picture 3 frames after each change, weighted by saturation, averaged per
+  round; the spread is 1 minus the length of the mean hue vector (0 one colour, 1 evenly round the wheel).
+- **Moving footage** inside the parts changes every frame; only steps over the threshold count, so a fast camera
+  move can read as a cut. It fits still pictures and graphics best.
+
+How it was measured (2026-11-30, 0.7.0):
+
+| Video | What is true | regions.py |
+|---|---|---|
+| `strip-flash` test clip, drawn in code | 7 columns, 6 px gaps; 28 changes, each a 1-frame flash, 4 known orders; all to black at 11.0 s; notes 0.2-0.45 s apart | all of it; 28/28 within one frame of a note (by chance 43 %), 5/28 within 50 ms of the beat grid |
+| a 钢琴卡点闪白 Douyin tutorial, its 12 s result (screen recording) | by hand: 7 columns, a first reveal and 34 changes, flashes of 1-2 frames, 4 orders read off the frames, all to black at 80.70 s | 35 changes, the same 4 orders, flash 1-2 frames, to black at 80.706 s; with and without `--crop` |
+| the remake of it, 1080x1920 | 42 changes on chosen notes, each flash starting one frame before its note | 42, all 6 orders right, picture 35 ms before the note (median) |
+
+On the tutorial the changes sit 46 ms before the onsets (median, 26 of 35 within 50 ms of that lead), but its
+160 BPM music has an onset within 50 ms of 54 % of all times: the numbers alone do not show whether the editor
+followed notes or beats. The voice says the markers were placed by hand on the waveform's peaks; the numbers agree
+but do not prove it.

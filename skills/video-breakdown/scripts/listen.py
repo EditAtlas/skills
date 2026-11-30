@@ -25,6 +25,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -36,10 +37,10 @@ os.environ.setdefault("MKL_NUM_THREADS", "4")
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # also under python -I
-from analyze import beat_grid
+from analyze import ONSET_LEAD, beat_grid
 from common import die, lufs, need, read_json, run, utf8_stdout, write_json
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 SR = 22050
 STEP = 0.1          # level grid, seconds
 OHOP = 256          # onset envelope hop (11.6 ms), as analyze.py
@@ -107,7 +108,9 @@ def level_db(x):
 
 
 def onset_env(x):
-    """Spectral flux above its local mean, as analyze.py: high where something new starts."""
+    """Spectral flux above its local mean, as analyze.py: high where something new starts. Padded at the front as
+    analyze.stft is, so index i * OHOP is the time of the attack, not 36 ms before it."""
+    x = np.concatenate([np.zeros(int(round(ONSET_LEAD * SR)), np.float32), np.asarray(x, np.float32)])
     S = np.abs(np.fft.rfft(frames(x, 1024, OHOP) * np.hanning(1024).astype(np.float32), axis=1)).astype(np.float32)
     flux = np.maximum(0, np.diff(np.log1p(S * 10), axis=0)).sum(axis=1)
     flux = np.concatenate([[0], flux])
@@ -190,6 +193,62 @@ def demucs_available(py):
         return subprocess.run([py, "-c", "import demucs"], capture_output=True, timeout=60).returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
+
+
+def venv_python(folder):
+    folder = Path(folder)
+    for rel in ("Scripts/python.exe", "bin/python", "bin/python3", "python.exe"):
+        if (folder / rel).is_file():
+            return str(folder / rel)
+    return None
+
+
+def demucs_candidates():
+    """Pythons that may have demucs, most likely first: this one, EDITATLAS_DEMUCS_PYTHON, the one behind a demucs
+    command on PATH, and venvs named demucs in the usual places (pipx, ~/.venvs, conda)."""
+    out = [sys.executable]
+    env = os.environ.get("EDITATLAS_DEMUCS_PYTHON")
+    if env:
+        out.append(env)
+    exe = shutil.which("demucs")
+    if exe:
+        out.append(venv_python(Path(exe).resolve().parent.parent) or venv_python(Path(exe).resolve().parent))
+    home = Path.home()
+    for base in (home / ".local/pipx/venvs", home / "pipx/venvs", home / ".venvs", home / "venvs", home / ".virtualenvs",
+                 home / "miniconda3/envs", home / "anaconda3/envs", home / "miniforge3/envs", Path.cwd(), Path.cwd().parent):
+        out.append(venv_python(base / "demucs"))
+    seen, res = set(), []
+    for py in out:
+        if py and py not in seen:
+            seen.add(py)
+            res.append(py)
+    return res
+
+
+def find_demucs(given):
+    """(python with demucs, how it was found) or (None, the places tried)."""
+    if given:
+        return (given, "given") if demucs_available(given) else (None, given)
+    tried = demucs_candidates()
+    for py in tried:
+        if demucs_available(py):
+            return py, ("this python" if py == sys.executable else "found at " + py)
+    return None, ", ".join(tried)
+
+
+def clap_cache():
+    """A Hugging Face cache folder that already holds the CLAP model, or None. Looks where transformers looks, then
+    in EDITATLAS_HF_HOME and the usual cache folders, so a model downloaded under another HF_HOME is found."""
+    name = "models--" + CLAP_MODEL.replace("/", "--")
+    homes = [os.environ.get("HF_HUB_CACHE"), os.environ.get("HF_HOME"), os.environ.get("EDITATLAS_HF_HOME"),
+             str(Path.home() / ".cache/huggingface")]
+    for h in homes:
+        if not h:
+            continue
+        for hub in (Path(h), Path(h) / "hub"):
+            if (hub / name / "snapshots").is_dir():
+                return hub
+    return None
 
 
 def transcript_words(path):
@@ -553,12 +612,18 @@ def clap_names(media, stems, events, sections, mode, threads, log):
         except Exception:
             pass
         torch.set_num_threads(threads)
+        hub = clap_cache()
+        kw = {"cache_dir": str(hub)} if hub else {}
         try:
-            model = ClapModel.from_pretrained(CLAP_MODEL, local_files_only=(mode == "auto"))
-            proc = ClapProcessor.from_pretrained(CLAP_MODEL, local_files_only=(mode == "auto"))
+            model = ClapModel.from_pretrained(CLAP_MODEL, local_files_only=(mode == "auto"), **kw)
+            proc = ClapProcessor.from_pretrained(CLAP_MODEL, local_files_only=(mode == "auto"), **kw)
         except OSError:
-            log.skip("CLAP names", f"{CLAP_MODEL} is not downloaded; --clap on downloads it once (about 600 MB)")
+            log.skip("CLAP names", f"{CLAP_MODEL} is not downloaded (looked in HF_HOME, HF_HUB_CACHE, EDITATLAS_HF_HOME "
+                                   "and ~/.cache/huggingface); --clap on downloads it once (about 600 MB), or set "
+                                   "EDITATLAS_HF_HOME to the folder that holds it")
             return
+        if hub:
+            log.used.append(f"CLAP model from {hub}")
         model.eval()
         x = decode(media, 48000)
         if stems:  # everything but the voice: the mix minus the vocals stem keeps what demucs left out of the others
@@ -762,8 +827,9 @@ def main():
     p.add_argument("--breakdown", help="breakdown.json from analyze.py: places every join on the beat grid")
     p.add_argument("--separate", choices=["auto", "on", "off"], default="auto",
                    help="run demucs when no --stems are given: auto = when it is installed (default)")
-    p.add_argument("--demucs-python", default=sys.executable,
-                   help="the python that has demucs installed, when it is not this one")
+    p.add_argument("--demucs-python",
+                   help="the python that has demucs installed; by default this one, EDITATLAS_DEMUCS_PYTHON, the one "
+                        "behind a demucs command on PATH, or a venv named demucs in the usual places")
     p.add_argument("--clap", choices=["auto", "on", "off"], default="auto",
                    help="CLAP names: auto = when torch, transformers and the model are on this machine; on = may download it")
     p.add_argument("--numpy-only", action="store_true", help="use none of librosa, torch, transformers or demucs")
@@ -793,16 +859,21 @@ def main():
     elif a.numpy_only or a.separate == "off":
         stems_note = "none"
         log.skip("stems", "off (--numpy-only)" if a.numpy_only else "off (--separate off)")
-    elif demucs_available(a.demucs_python):
-        stems = separate(media, out, a.demucs_python, a.threads, log)
-        stems_note = "made by demucs" if stems else "none"
     else:
-        if a.separate == "on":
-            die("demucs is not installed in " + a.demucs_python + ". Install it with `pip install demucs` (it brings "
-                "torch, about 2 GB; the htdemucs model, 80 MB, downloads on first use), or pass --demucs-python.")
-        stems_note = "none"
-        log.skip("stems", "demucs is not installed (pip install demucs, or --demucs-python PATH); "
-                          "voice and music are measured together")
+        py, how = find_demucs(a.demucs_python)
+        if py:
+            if how != "this python":
+                log.used.append(f"demucs {how}")
+            stems = separate(media, out, py, a.threads, log)
+            stems_note = "made by demucs" if stems else "none"
+        else:
+            if a.separate == "on":
+                die("demucs is not installed in " + how + ". Install it with `pip install demucs` (it brings torch, "
+                    "about 2 GB; the htdemucs model, 80 MB, downloads on first use), or pass --demucs-python, or set "
+                    "EDITATLAS_DEMUCS_PYTHON.")
+            stems_note = "none"
+            log.skip("stems", "demucs not found (tried " + how + "; pip install demucs, or --demucs-python PATH, or "
+                              "EDITATLAS_DEMUCS_PYTHON); voice and music are measured together")
 
     if stems:
         tracks = {s: decode(stems / f"{s}.wav", SR)[: len(mix)] for s in STEMS}

@@ -5,7 +5,7 @@ technique for each transition, camera move, text style and sound, and a recipe t
 compares a remake with the reference and says what to fix. Claude measures
 the video, looks at frame sheets, searches EditAtlas and writes a report.
 
-Status: beta (0.5.0).
+Status: beta (0.7.0).
 
 ## Needs
 
@@ -22,6 +22,8 @@ Status: beta (0.5.0).
 | `references/reading-the-numbers.md` | Every measurement, how often it was right on known videos, search terms per label |
 | `references/notes-format.md` | The notes Claude writes, with an example |
 | `scripts/analyze.py` | Joins and their kind (shape wipes included), camera moves, timing of designed motion (in, hold, out, loops), look, overlay events, pacing, tempo and cuts on the beat, sound hits, frame sheets |
+| `scripts/listen.py` | The sound: voice pace and pitch, music sections with their own tempo, level and lifts, ducking, sudden sounds off the beat, picture moments on the beat; demucs stems and CLAP names when installed (found on their own) |
+| `scripts/regions.py` | Strips or tiles that change one at a time: the parts, each change (flash frames, cut, reveal, to black), the order of each round, the spacing, sync to the sound's onsets and beats against chance, the colour of each round |
 | `scripts/frames.py` | Frames around a time, at chosen times, or a cropped part of the frame |
 | `scripts/text_look.py` | One piece of text: fill colour or gradient stops, outline, shadow or glow, lean, stroke weight and contrast, free lookalike fonts drawn beside it, and the font size in each |
 | `scripts/elements.py` | Motion graphics: each graphic's entrance, hold and exit, things coming in one after another (stagger), shapes carried across a cut |
@@ -116,3 +118,29 @@ common eases from the frames, 0.93 without it against 0.80 with it) and a separa
 without; an editor building from the brief alone scored the same). Runs cost about $0.10 to $0.40 each; the four repo
 cases with a video cost about $0.10 more a run than with 0.4.1 (agents take more steps). Not tested: real motion-graphics videos (all test videos were drawn
 in code, and the tools were tuned on them), models other than Sonnet.
+
+### 0.7.0: parts that change on their own, onset timing, finding demucs and CLAP
+
+From a viral Douyin CapCut tutorial (钢琴卡点闪白, photo strips that flash on piano notes) that 0.6.0 could only read
+as stray wipes and jump cuts. `regions.py` follows each strip or tile frame by frame; on that tutorial it found the
+7 columns, the flashes of 1 to 2 frames, the same 4 column orders read by hand off the frames, and the cut to black at
+80.706 s (by hand 80.70 s), with and without a crop of the screen recording.
+
+The onsets, beats and hits of `analyze.py` and `listen.py` read about 36 ms early (frames were timed from their
+start); plucks at known times now read within 9 ms, and the `lesson-sound` hit at 5.37 s reads 5.38 s (was 5.34 s;
+tempos unchanged). Reports made before 0.7.0 carry that offset.
+
+`listen.py` now finds demucs in `EDITATLAS_DEMUCS_PYTHON`, behind a `demucs` command or in a venv named demucs, and the
+CLAP model in `HF_HOME`, `HF_HUB_CACHE`, `EDITATLAS_HF_HOME` or the usual cache, and says which it used.
+
+New case `strip-flash` (inputs drawn in code), fresh Sonnet agents, two runs each, graded by a separate agent:
+
+| | 0.6.0 | 0.7.0 |
+|---|---|---|
+| Score | 0.75, 0.75 (both missed the colour of each picture) | 1.00, 1.00 |
+| Cost a run | $0.56, $0.59 | $0.38, $0.47 |
+| Time a run | 174 s, 168 s | 128 s, 152 s |
+
+Both versions found the strips, flashes, orders and the sync to the notes; 0.6.0 agents did it by writing their own
+pixel code. Not tested: the other cases against 0.7.0 (the onset change moves beat offsets by about a frame), real
+videos other than the one tutorial, models other than Sonnet.
