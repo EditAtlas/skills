@@ -18,6 +18,8 @@ jobs:
       - name: skills/index.json is up to date
         run: git diff --exit-code skills/index.json
       - run: python scripts/package.py
+      - name: the Claude plugin builds and passes the directory's file rules
+        run: python scripts/build_plugin.py --check
 
   signal:
     runs-on: ubuntu-latest

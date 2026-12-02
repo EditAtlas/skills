@@ -98,3 +98,14 @@ Deliver step; `validate.py` checks both. The agent compares them with `get_skill
 exists. A tag `vX.Y.Z` on
 `main` runs `.github/workflows/release.yml`, which attaches one zip per skill and `skills/index.json` to a GitHub
 release.
+
+After the tag, rebuild the Claude plugin from it and push it to the public repository EditAtlas/mcp, where Claude's
+plugin directory reads it (folder `plugin/`, owner's ask, 2026-12-02):
+
+```
+python scripts/build_plugin.py --out ../mcp/plugin    # a clone of EditAtlas/mcp next to this one
+claude plugin validate ../mcp/plugin
+```
+
+The plugin is every skill here (without evals) plus the EditAtlas MCP server, under one name, `editatlas`, with this
+repository's version. Do not edit `plugin/` by hand: change the skills here and build again.
