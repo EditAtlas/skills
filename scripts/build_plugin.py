@@ -54,7 +54,7 @@ The skills run whole steps on your machine:
   video, when you answer; it stores no personal details.
 - **Skill scripts** are Python and run locally with FFmpeg. They read and write files only in the folders you give
   them. They download what you chose from the library: sound effects from edit.trysometh.ing or the same files from
-  github.com/EditAtlas/sfx, and stock clips, photos or music from Pexels or Pixabay at the links the search gave.
+  github.com/EditAtlas/sfx, and stock clips, photos or music from Pexels, Pixabay or Mixkit at the links the search gave.
 - **transcribe** uses Whisper on your machine. The first time, it asks before it installs faster-whisper (about 300
   MB) and downloads the speech model from Hugging Face. Your audio never leaves your computer.
 - **editable-export** writes a project folder you open at https://edit.trysometh.ing/studio. The studio reads your

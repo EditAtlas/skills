@@ -23,7 +23,7 @@
     {
       "name": "media-picker",
       "description": "Find, pick and place B-roll, background music, photos and sound effects that fit the video, and check each before it goes into the edit; also cut the person's own clips into a recap or highlight reel on the beat of a track. Use it before calling search_videos, search_music, search_photos or search_sfx, whenever a video needs B-roll, cutaways or music, when B-roll goes on the words of a voice-over or talking head, when someone says a pick does not fit, and for a montage of their own footage. Measures candidates, looks at every frame sheet and keeps what it saw, has the person hear music options, and places clips on their words, colour-matched, off the face. Triggers include \"chèn B-roll vào video\", \"tìm b-roll\", \"tìm nhạc nền\", \"dựng recap từ mấy clip này\", \"find B-roll for these lines\", \"find background music\", \"make a highlight reel from my clips\". Not for checking a finished render (video-check) or placing sounds on frames (sound-design).",
-      "version": "0.4.0",
+      "version": "0.5.0",
       "status": "beta",
       "libraries": [
         "sfx"
@@ -31,6 +31,7 @@
       "mcp_tools": [
         "search_music",
         "search_videos",
+        "get_video",
         "search_photos",
         "search_sfx",
         "get_sfx",

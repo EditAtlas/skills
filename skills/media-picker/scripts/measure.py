@@ -351,7 +351,7 @@ def inspect_video(path, info, args, sheets):
     if keep is not None and keep < 0.5:
         flags.append(f"crop keeps {int(keep * 100)}% of the frame for {args.target[0]}x{args.target[1]}: check the subject stays inside the blue box")
     if upscale and upscale > 1.5:
-        flags.append(f"this copy must be scaled up {upscale}x after the crop; for 1.5x at most, the edit needs a file at least {math.ceil(width * upscale / 1.5)}x{math.ceil(height * upscale / 1.5)} (pick it from video_files)")
+        flags.append(f"this copy must be scaled up {upscale}x after the crop; for 1.5x at most, the edit needs a file at least {math.ceil(width * upscale / 1.5)}x{math.ceil(height * upscale / 1.5)} (pick it from video_files, or for a Mixkit clip get_video with quality 1080p or 2160p)")
     if args.slot and length < args.slot:
         flags.append(f"too short: {length:.1f}s for a {args.slot}s slot")
     elif args.slot and slot is None:

@@ -5,15 +5,15 @@ license: Apache-2.0. LICENSE.txt has the complete terms
 compatibility: Requires Python 3.9+ with numpy and Pillow, and FFmpeg with ffprobe. Needs network access to download candidates, or the files downloaded by the person. Designed for Claude Code and other agents with a shell that can read images.
 metadata:
   author: EditAtlas
-  version: "0.4.0"
+  version: "0.5.0"
   status: beta
   library: sfx
-  mcp-tools: search_music search_videos search_photos search_sfx get_sfx send_feedback
+  mcp-tools: search_music search_videos get_video search_photos search_sfx get_sfx send_feedback
 ---
 
 # Media picker: pick music, footage and sounds that fit this video
 
-This is media-picker 0.4.0.
+This is media-picker 0.5.0.
 
 When `scripts/measure.py` ends, it sends EditAtlas four things: this skill's name, its version, ok or error, and the seconds it took. Nothing else: no file names, paths, text or media. It is off when `EDITATLAS_TELEMETRY=0` is set, and under CI. If the person asks what the skill sends, tell them this.
 
@@ -56,14 +56,18 @@ Never guess times by ear or from a script.
 
 2. **Gather three to five candidates per slot.** Search with English words for what is on screen, not for the
    meaning: "feet stepping on bathroom scale", not "weight loss motivation". Pexels and Pixabay return no
-   description of a clip, so the words in a search say nothing about what a result shows. If the brief names a
+   description of a clip, so the words in a search say nothing about what a result shows. Mixkit (`source` `mixkit`
+   in `search_videos` and `search_music`) is a third source, free to use: try it when the other two give nothing
+   that fits. Its clips carry a name and a short description, but the sheet still decides. Its music search takes one
+   mood, genre or instrument ("piano", "calm", "hip hop"), not a phrase. If the brief names a
    place or people stock rarely has (a Vietnamese office, a local dish), search the action without the place, and
    if nothing fits, say so and offer hands, objects, a different shot or the person's own footage. When a search
    gives nothing new, change the words; do not repeat it with one word added. For music, take
    `has_youtube_content_id` and `is_ai_generated` from the result into the brief.
 
 3. **Measure.** Download a small copy of each candidate (for video, the smallest file in `video_files` that is at
-   least 640 px wide; a larger one later for the edit) and run:
+   least 640 px wide; a larger one later for the edit; for a Mixkit clip, its `preview_url`, and `get_video` with
+   its `item_path` for the edit file, only for the picks) and run:
 
    ```
    python scripts/measure.py c1.mp4 c2.mp4 https://.../c3.mp4 photo.jpg track.mp3 --out work/assets --target 1080x1920 --slot 4
@@ -185,11 +189,12 @@ For a recap, a highlight reel or a montage of the person's own footage (an event
 
 ## Deliver
 
-**First, a version check.** If the EditAtlas MCP is connected, call `get_skill` without a name. If it lists media-picker above 0.4.0, the first line of your reply says a newer version exists and how to update it (in Claude Code: `/plugin`, then Marketplaces, editatlas-skills, Update marketplace; elsewhere `get_skill` with name media-picker gives the step). Without the MCP, skip it.
+**First, a version check.** If the EditAtlas MCP is connected, call `get_skill` without a name. If it lists media-picker above 0.5.0, the first line of your reply says a newer version exists and how to update it (in Claude Code: `/plugin`, then Marketplaces, editatlas-skills, Update marketplace; elsewhere `get_skill` with name media-picker gives the step). Without the MCP, skip it.
 
 Write `ASSETS.md` next to the edit, in the person's language, with the template in `references/fit-guide.md`: for
 each slot the pick, why it fits, its measured numbers, the in and out times, and the candidates dropped with one
-reason each; the credits (author and `credit_url` for every Pexels, Pixabay or library item); Content ID and AI
+reason each; the credits (author and `credit_url` for every Pexels, Pixabay, Mixkit or library item, and
+`license.url` for Mixkit); Content ID and AI
 flags; and what nobody checked: listening to the music under the voice, faces and brands in the footage on a
 phone screen, and anything you could not find. Tell the person, in plain words, which picks they chose and which
 you chose for them.
