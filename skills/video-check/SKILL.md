@@ -5,7 +5,7 @@ license: Apache-2.0. LICENSE.txt has the complete terms
 compatibility: Requires Python 3.9+ with numpy and Pillow, and FFmpeg with ffprobe. Runs offline. Designed for Claude Code and other agents with a shell that can read images; a reviewer subagent is used when the agent can start one.
 metadata:
   author: EditAtlas
-  version: "0.3.2"
+  version: "0.4.0"
   status: beta
   library: techniques
   mcp-tools: search_techniques get_technique get_workflow
@@ -13,7 +13,7 @@ metadata:
 
 # Video check: find what is wrong with a render before anyone else does
 
-This is video-check 0.3.2.
+This is video-check 0.4.0.
 
 When `scripts/check.py` ends, it sends EditAtlas four things: this skill's name, its version, ok or error, and the seconds it took. Nothing else: no file names, paths, text or media. It is off when `EDITATLAS_TELEMETRY=0` is set, and under CI. If the person asks what the skill sends, tell them this.
 
@@ -55,7 +55,10 @@ below for the rest.
    --duration 32 --holds 28.5-32 --flashes 12.4`. Never guess size, frame rate or length from the platform: a
    960x540 file nobody asked to be 1080p is not a size fault, so leave `--expect` out when nobody planned it.
    `--holds` lists still stretches on purpose (an end card, a title held still); `--flashes` lists planned
-   one-frame flashes and dips; `--loop` for a piece made to loop; `--audio none` for a silent piece. When someone
+   one-frame flashes and dips; `--loop` for a piece made to loop; `--audio none` for a silent piece. On a split
+   screen or a picture in picture, where one part barely moves (a chat, a still page), pass the moving part as
+   `--region X,Y,W,H` in pixels: measured over the whole frame its cuts are missed and it reads as a still picture
+   (`motion_in_part` says so and gives the box when you forget). When someone
    speaks over music and you have the two tracks as they sit in the mix (from 0 s, before the final loudness pass),
    add `--voice voice.wav --music music.wav`: it measures how far the music sits under the voice while someone
    speaks (aim 10 to 16 LU) and flags a bed that is buried or covers the words.
@@ -117,7 +120,7 @@ below for the rest.
 
 ## Deliver
 
-**First, a version check.** If the EditAtlas MCP is connected, call `get_skill` without a name. If it lists video-check above 0.3.2, the first line of your reply says a newer version exists and how to update it (in Claude Code: `/plugin`, then Marketplaces, editatlas-skills, Update marketplace; elsewhere `get_skill` with name video-check gives the step). Without the MCP, skip it.
+**First, a version check.** If the EditAtlas MCP is connected, call `get_skill` without a name. If it lists video-check above 0.4.0, the first line of your reply says a newer version exists and how to update it (in Claude Code: `/plugin`, then Marketplaces, editatlas-skills, Update marketplace; elsewhere `get_skill` with name video-check gives the step). Without the MCP, skip it.
 
 Write `REVIEW.md` next to the video, in the person's language, with the template in
 `references/review-guide.md`:

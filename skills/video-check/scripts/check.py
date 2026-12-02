@@ -3,7 +3,7 @@
   check.py VIDEO --out work/check [--type reel] [--expect 1080x1920] [--fps 30] [--duration 30] [--loudness -14]
                  [--audio required|none|any] [--loop] [--holds 4-6,12.5-14] [--flashes 3.2,9.8]
                  [--before work/check-round1/check.json] [--voice voice.wav --music music.wav]
-                 [--text project.json|captions.srt|captions.vtt|captions.ass] [--strips 16]
+                 [--text project.json|captions.srt|captions.vtt|captions.ass] [--strips 16] [--region X,Y,W,H]
 
 Writes OUT/check.json, OUT/overview_NN.png (frames at phone size, with the caption safe area marked on vertical
 video), OUT/cuts_NN.png (six frames around each cut, so a one-frame pop or a wrong frame at a join shows) and
@@ -11,7 +11,8 @@ OUT/findings.png (the frames around each finding). With --before, also OUT/befor
 gone, still there and new. With --voice and --music (the two tracks as they sit in the mix, from 0 s), also how far
 the music sits under the voice while someone speaks. With --text (the edit's text layers), text too small for a
 phone or on screen too briefly to read. With --type, findings are graded for that kind of video
-(references/video-types.md).
+(references/video-types.md). With --region, the picture checks look only inside that box: for a split screen or a
+picture in picture whose other part barely moves, which would hide its cuts and read as a still picture.
 
 The numbers find faults a viewer would notice; they cannot tell whether the edit is good. Open the sheets with
 the Read tool, and read references/reading-the-checks.md for what each check misses.
@@ -28,7 +29,7 @@ from pathlib import Path
 import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # also under python -I
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 STILL = 0.0015      # mean absolute change (0..1) under which two frames count as the same picture
 DUPE = 0.0006       # an exact repeat, after compression noise
 MOVING = 0.004      # change per frame above which the picture is moving
@@ -121,16 +122,35 @@ def probe(path):
 
 
 # ------------------------------------------------------------------ picture
-def gray_frames(video, info):
-    """Every decoded frame as a small grey image (long side 128 px), in one ffmpeg pass."""
-    need("ffmpeg")
+def shown_size(info):
     w0, h0 = info["width"] or 16, info["height"] or 9
-    if abs(info["rotation"]) in (90, 270):
-        w0, h0 = h0, w0
+    return (h0, w0) if abs(info["rotation"]) in (90, 270) else (w0, h0)
+
+
+def parse_region(text, info):
+    """--region X,Y,W,H in pixels of the picture as it plays (after any rotation), checked against the frame."""
+    m = re.match(r"^\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*$", text or "")
+    if not m:
+        die("write --region as X,Y,W,H in pixels from the top left, like 0,292,1080,608.")
+    x, y, w, h = map(int, m.groups())
+    fw, fh = shown_size(info)
+    if w < 16 or h < 16 or x + w > fw or y + h > fh:
+        die(f"--region {x},{y},{w},{h} does not fit the {fw}x{fh} picture (or is under 16 px).")
+    return x, y, w, h
+
+
+def gray_frames(video, info, region=None):
+    """Every decoded frame as a small grey image (long side 128 px), in one ffmpeg pass; only the region if given."""
+    need("ffmpeg")
+    w0, h0 = shown_size(info)
+    crop = ""
+    if region:
+        x, y, w0, h0 = region
+        crop = f"crop={w0}:{h0}:{x}:{y},"
     s = 128 / max(w0, h0)
     w, h = max(2, int(round(w0 * s / 2) * 2)), max(2, int(round(h0 * s / 2) * 2))
     p = subprocess.Popen(["ffmpeg", "-v", "error", "-nostdin", "-i", str(video), "-an", *passthrough(),
-                          "-vf", f"scale={w}:{h}:flags=area,format=gray", "-f", "rawvideo", "-"],
+                          "-vf", f"{crop}scale={w}:{h}:flags=area,format=gray", "-f", "rawvideo", "-"],
                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     out = []
     try:
@@ -255,6 +275,36 @@ def join_faults(g, d, cuts, merged, mean, fps, flashes, holds, findings):
                              fix=f"trim frame(s) {', '.join(map(str, frames))} from the join, or pass --flashes {t(a)} if "
                                  "it is a planned flash; look at the strip for this cut in cuts_NN.png"))
     return odd
+
+
+def moving_part(g, frame_size):
+    """The box, in frame pixels, that holds almost all the change from frame to frame, when it is clearly smaller
+    than the frame (a split screen, a picture in picture); None when the movement is spread over the frame."""
+    act = np.abs(np.diff(g, axis=0)).mean(axis=0)            # per pixel: mean change per frame
+    if act.mean() < 1e-4:
+        return None
+    box = []
+    for prof in (act.mean(axis=0), act.mean(axis=1)):        # columns, then rows
+        on = np.flatnonzero(prof > 0.25 * prof.max())
+        box.append((int(on[0]), int(on[-1]) + 1, len(prof)))
+    (x0, x1, gw), (y0, y1, gh) = box
+    # a split screen: the moving part runs across the whole width or height, and covers at most three quarters
+    full = (x1 - x0) >= 0.95 * gw or (y1 - y0) >= 0.95 * gh
+    if not full or (x1 - x0) * (y1 - y0) > 0.75 * gw * gh:
+        return None
+    inside_ = act[y0:y1, x0:x1].mean()
+    rest = (act.sum() - act[y0:y1, x0:x1].sum()) / max(1, act.size - (x1 - x0) * (y1 - y0))
+    if rest > 0.2 * inside_:
+        return None
+    # ...and the still part shows something (text, a chat, a face), not bars or a plain background
+    mask = np.ones(act.shape, bool)
+    mask[y0:y1, x0:x1] = False
+    if g.mean(axis=0)[mask].std() < 0.06:
+        return None
+    fw, fh = frame_size
+    sx, sy = fw / gw, fh / gh
+    x, y = int(x0 * sx) // 2 * 2, int(y0 * sy) // 2 * 2
+    return x, y, min(fw - x, int(math.ceil(x1 * sx)) - x), min(fh - y, int(math.ceil(y1 * sy)) - y)
 
 
 def picture(g, fps, args, findings):
@@ -389,6 +439,15 @@ def picture(g, fps, args, findings):
         else:
             state = "seamless"
         loop = {"seam_change": round(seam, 4), "normal_steps": [round(s, 4) for s in steps], "state": state}
+
+    part = None if args.region else moving_part(g, args.frame_size)
+    if part:
+        x, y, w, h = part
+        findings.append(dict(level="P2", code="motion_in_part", t=0.0, t_end=t(n - 1),
+                             what=f"almost all the movement is inside {w}x{h} at {x},{y}; the rest of the frame barely moves "
+                                  "(a split screen or a picture in picture?), so cuts and still stretches in that part are "
+                                  "under-counted",
+                             fix=f"if that part is the edit, run again with --region {x},{y},{w},{h}"))
 
     longest_still = max([(b - max(a - 1, 0)) / fps for a, b in runs(still)] or [0])
     return {
@@ -874,6 +933,8 @@ def main():
                     "tutorial (or screen recording), talk (talking head), promo (or ad), reel (short-form), film (or story)")
     ap.add_argument("--text", help="the edit's text layers: an EditAtlas project.json, or captions as .srt, .vtt or .ass")
     ap.add_argument("--strips", type=int, default=16, help="most cuts to draw a six-frame strip for (0: none)")
+    ap.add_argument("--region", help="measure the picture only inside this box, X,Y,W,H in pixels from the top left: "
+                    "the moving part of a split screen or a picture in picture")
     args = ap.parse_args()
     try:
         sys.stdout.reconfigure(encoding="utf-8")
@@ -921,8 +982,12 @@ def main():
                              what=f"{info['duration']:.2f} s long, planned {args.duration:g} s",
                              fix="check the cut list and the last transition: a join can end the output early"))
 
-    g = gray_frames(video, info)
+    args.frame_size = shown_size(info)
+    region = parse_region(args.region, info) if args.region else None
+    g = gray_frames(video, info, region)
     pic = picture(g, fps, args, findings)
+    if region:
+        pic["region"] = list(region)
     snd = sound(video, info, args, findings)
     if args.voice and snd:
         snd["music_under_voice"] = balance(args.voice, args.music, info, findings)
@@ -951,12 +1016,13 @@ def main():
     result = {"version": VERSION, "video": video, "type": args.type, "spec": info, "picture": pic, "sound": snd,
               "text": txt, "findings": findings, "sheets": sh,
               "planned": {k: getattr(args, k) for k in ("type", "expect", "fps", "duration", "loudness", "audio", "loop",
-                                                         "holds", "flashes", "voice", "music", "text")},
+                                                         "holds", "flashes", "voice", "music", "text", "region")},
               "not_checked": ["whether it is good: story, pacing, taste", "spelling and meaning of on-screen text",
                               ("text size and timing of text not in --text (burned in, inside pictures): look at the sheets"
                                if txt else "text size, timing and position (no --text given): look at the sheets"),
                               "what the sound is: nobody listened",
-                              "lip sync and sound against picture", "colour and grade"]}
+                              "lip sync and sound against picture", "colour and grade"]
+                             + (["cuts, flashes and still stretches outside --region: look at the sheets"] if region else [])}
     if before:
         result["compared_with_before"] = compare(before, findings)
     Path(args.out).mkdir(parents=True, exist_ok=True)
@@ -965,7 +1031,7 @@ def main():
     s = info
     print(f"{Path(video).name}: {s['width']}x{s['height']} {s['fps']} fps {s['duration']:.2f} s {s['codec']} {s['pix_fmt']}"
           + (f", audio {s['audio']['codec']} {s['audio']['sample_rate']} Hz" if s["audio"] else ", no audio"))
-    print(f"picture: {pic['frames']} frames, {len(pic['cuts'])} cuts ({pic['cuts_per_minute']}/min), shots "
+    print(f"picture{' inside ' + ','.join(map(str, region)) if region else ''}: {pic['frames']} frames, {len(pic['cuts'])} cuts ({pic['cuts_per_minute']}/min), shots "
           f"{pic['shot_seconds']['shortest']}-{pic['shot_seconds']['longest']} s, still {100 * pic['still_share']:.0f}%"
           + (f", loop {pic['loop']['state']}" if pic["loop"] else ""))
     print(f"type: {args.type}" if args.type else
