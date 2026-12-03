@@ -68,6 +68,38 @@ def sync_errors(track, cues):
     return errs
 
 
+# Where a sound sits on music, the ear finds it in the 2.5-8 kHz band. Measured 2026-12-03 on a phonk reel: whooshes
+# picked from search had almost no energy above 2.5 kHz and added 0 dB there, unheard, at the same peak level as
+# bright takes that added 3-5 dB and were heard.
+BAND = (2500.0, 8000.0)
+BURIED_DB = 2.0
+
+
+def audibility(cues, track, rest):
+    """Per sound: how much it lifts the 2.5-8 kHz band, and the whole band, over the film's own audio in its loudest
+    stretch (250 ms, or the whole sound when shorter). track: the sounds without the bed, at master level; rest: the
+    film's audio as mixed, plus the bed."""
+    out = []
+    for c in cues:
+        if c.get("bed") or "placed_at" not in c:
+            continue
+        a = int(max(0.0, c["placed_at"]) * SR)
+        b = min(len(track), a + int(min(float(c.get("len_s") or 1.0), 1.0) * SR))
+        win = min(int(0.25 * SR), b - a)
+        if win < int(0.05 * SR):
+            continue
+        e = np.convolve(track[a:b].mean(axis=1) ** 2, np.ones(max(1, win // 4)), "same")
+        i0 = a + max(0, min(int(e.argmax()) - win // 2, b - a - win))
+        f = np.fft.rfftfreq(win, 1 / SR)
+        band = (f >= BAND[0]) & (f <= BAND[1])
+        hann = np.hanning(win)
+        s_ = np.abs(np.fft.rfft(track[i0:i0 + win].mean(axis=1) * hann)) ** 2
+        r_ = np.abs(np.fft.rfft(rest[i0:i0 + win].mean(axis=1) * hann)) ** 2 if len(rest) >= i0 + win else np.zeros_like(s_)
+        lift = lambda m: 10 * np.log10((r_[m].sum() + s_[m].sum() + 1e-12) / (r_[m].sum() + 1e-12))
+        out.append((c, round(float(lift(band)), 1), round(float(lift(np.ones_like(band))), 1)))
+    return out
+
+
 def main():
     utf8_stdout()
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -125,6 +157,25 @@ def main():
     for c, e in errs:
         if e is None:
             flags.append(f"lost: nothing audible near {c['t']:.2f}s ({c['title']})")
+    if not sfx_only and R.get("video") and Path(R["video"]).is_file():
+        rest = decode(R["video"])
+        if len(rest):
+            rest = rest[:len(full)] * 10 ** (float(R.get("film_gain_db", 0)) / 20)
+            if len(rest) < len(full):
+                rest = np.concatenate([rest, np.zeros((len(full) - len(rest), 2), np.float32)])
+            rest = rest + (full - track)                       # the bed sits under the sounds too
+            aud = audibility(cues, track, rest)
+            if aud:
+                lines.append("audible over the film (2.5-8 kHz / whole band): " + ", ".join(
+                    f"{c['t']:.2f}s {hb:+.1f}/{fb:+.1f} dB" for c, hb, fb in aud))
+            for c, hb, fb in aud:
+                if hb < BURIED_DB and fb < BURIED_DB:
+                    flags.append(f"buried: {c['title']} at {c['t']:.2f}s adds {hb:+.1f} dB in 2.5-8 kHz ({fb:+.1f} dB in all) over "
+                                 "the film's own sound: unheard under the music. Choose a brighter take of that sound "
+                                 "(more top end, a hiss or an air rush) before raising it")
+                elif hb < BURIED_DB:
+                    lines.append(f"note: {c['title']} at {c['t']:.2f}s is heard in its low end only ({hb:+.1f} dB in 2.5-8 kHz): "
+                                 "a thud more than a swish; if it should read as air or motion, choose a brighter take")
     for c in cues:
         m = c.get("measured") or {}
         if float(c.get("gain_db") or 0) > MAX_BOOST_DB:

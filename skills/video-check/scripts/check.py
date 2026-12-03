@@ -29,7 +29,7 @@ from pathlib import Path
 import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # also under python -I
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 STILL = 0.0015      # mean absolute change (0..1) under which two frames count as the same picture
 DUPE = 0.0006       # an exact repeat, after compression noise
 MOVING = 0.004      # change per frame above which the picture is moving
@@ -213,7 +213,134 @@ def cadence(d, fps):
     return "; ".join(words)
 
 
-def join_faults(g, d, cuts, merged, mean, fps, flashes, holds, findings):
+# ------------------------------------------------------------------ soft cuts (the same pass as video-breakdown 0.8.0)
+def _phase(a, b, win):
+    A = np.fft.fft2((a - a.mean()) * win)
+    B = np.fft.fft2((b - b.mean()) * win)
+    R = B * np.conj(A)
+    R /= np.abs(R) + 1e-9
+    r = np.fft.ifft2(R).real
+    iy, ix = np.unravel_index(int(r.argmax()), r.shape)
+    h, w = r.shape
+    dy = iy - h if iy > h / 2 else iy
+    dx = ix - w if ix > w / 2 else ix
+    return dx, dy
+
+
+def _zoom(img, s):
+    h, w = img.shape
+    yy = ((np.arange(h) - h / 2) / s + h / 2).clip(0, h - 1).astype(int)
+    xx = ((np.arange(w) - w / 2) / s + w / 2).clip(0, w - 1).astype(int)
+    return img[yy][:, xx]
+
+
+def same_picture_moved(A, B):
+    """B is A panned, shaken or zoomed (brightness and contrast aside)."""
+    A = (A - A.mean()) / (A.std() + 0.02) * 0.2
+    B = (B - B.mean()) / (B.std() + 0.02) * 0.2
+    base = float(np.abs(A - B).mean())
+    h, w = A.shape
+    m = (slice(h // 6, h - h // 6), slice(w // 6, w - w // 6))
+    win = np.outer(np.hanning(h), np.hanning(w)).astype(np.float32)
+    best = base
+    for sc in (1.0, 1.06, 1.12, 1.2, 1.35, 1.5, 1.75, 2.0):
+        for X, Y in ((A, B), (B, A)):
+            Z = _zoom(X, sc) if sc != 1.0 else X
+            dx, dy = _phase(Z, Y, win)
+            best = min(best, float(np.abs(np.roll(np.roll(Z, int(dy), 0), int(dx), 1) - Y)[m].mean()))
+    return best < 0.035 or best < 0.35 * base
+
+
+def znorm(g, gy=24, gx=18):
+    """each frame on a coarse grid with its own brightness and contrast taken out: a dim-in is the same picture"""
+    n, h, w = g.shape
+    gy, gx = min(gy, h), min(gx, w)
+    c = g[:, : h - h % gy, : w - w % gx].reshape(n, gy, h // gy, gx, w // gx).mean(axis=(2, 4))
+    return (c - c.mean(axis=(1, 2), keepdims=True)) / (c.std(axis=(1, 2), keepdims=True) + 0.03)
+
+
+def soft_cuts(g, fps, hard):
+    """Cuts a frame difference misses: in a fast photo montage each new photo slides in small or starts dim over
+    black (卡点, swipe and dark flash), so the change is spread over 3-4 frames and inside the montage every frame
+    changes. On a 'swipe and dark flash' reel the frame difference found 1 of 17 cuts. Frames 2/15 s apart are
+    compared with brightness and contrast taken out; a change well above its own 0.6 s that leaves another picture
+    (not the same one moved, not a title over it, not from or to a flat frame) is a soft cut, kept only inside a run of
+    four or more cuts at most 1.2 s apart. Returns the first frame of each new picture."""
+    n = len(g)
+    if n < 12:
+        return []
+    z = znorm(g)
+    k = max(1, int(round(fps / 15)))
+    sd = np.zeros(n)
+    for t in range(k, n - k):
+        sd[t] = float(np.abs(z[t + k] - z[t - k]).mean())
+    w, near = int(round(fps * 0.3)), max(3, int(round(fps * 0.17)))
+    taken = np.zeros(n + 8, bool)
+    for c in hard:
+        taken[max(0, c - 3): c + 4] = True
+    cand = []
+    for t in range(k, n - k):
+        if sd[t] < sd[max(0, t - 3): t + 4].max():
+            continue
+        if sd[t] < max(0.25, 2.2 * float(np.percentile(sd[max(0, t - w): t + w + 1], 25))):
+            continue
+        s0, s1 = max(0, t - k - 2), min(n - 1, t + k + 3)
+        if g[s0].std() < 0.03 or g[s1].std() < 0.03:
+            continue
+        diff = np.abs(z[s1] - z[s0])
+        if float(diff.mean()) < 0.5 or float((diff > 0.8).mean()) < 0.2 or same_picture_moved(g[s0], g[s1]):
+            continue
+        if holds_incoming(g[s1], g[s0]) >= 0.8:
+            continue                                # the old picture shrunk into a card, or reframed: not a new one
+        on = t
+        while on > t - 4 and on > k and sd[on - 1] >= 0.5 * sd[t]:
+            on -= 1
+        cand.append((float(sd[t]), min(n - 1, on + k)))
+    kept = []
+    for _, c in sorted(cand, reverse=True):
+        if not taken[c] and all(abs(c - o) > near for o in kept):
+            kept.append(c)
+    marks = sorted([(c, False) for c in hard] + [(c, True) for c in kept])
+    out, cur = [], []
+    for f, soft in marks + [(10 ** 9, False)]:
+        if cur and f - cur[-1][0] > fps * 1.2:
+            if len(cur) >= 4:
+                out += [c for c, sft in cur if sft]
+            cur = []
+        cur.append((f, soft))
+    return sorted(out)
+
+
+def _shrink(Y, s):
+    h, w = Y.shape
+    yy = (np.arange(max(4, int(h * s))) / s).astype(int).clip(0, h - 1)
+    xx = (np.arange(max(4, int(w * s))) / s).astype(int).clip(0, w - 1)
+    return Y[yy][:, xx]
+
+
+def holds_incoming(X, Y):
+    """How well the picture Y, at 50-100 % of its size and anywhere (partly outside too), matches a part of X that is
+    at least a fifth of the frame: the best correlation (brightness and contrast aside). A frame of a slide-in or a
+    grow-in holds the incoming picture (0.87-0.92 on a swipe reel); a frame from elsewhere does not (0.62 at most)."""
+    h, w = X.shape
+    best = -1.0
+    for sc in (0.5, 0.6, 0.7, 0.8, 0.9, 1.0):
+        Ys = _shrink(Y, sc)
+        hh, ww = Ys.shape
+        for oy in range(-hh // 2, h - hh // 2 + 1, max(2, h // 24)):
+            for ox in range(-ww // 2, w - ww // 2 + 1, max(2, w // 24)):
+                y0, x0, y1, x1 = max(0, oy), max(0, ox), min(h, oy + hh), min(w, ox + ww)
+                if (y1 - y0) * (x1 - x0) < 0.2 * h * w:
+                    continue
+                a = X[y0:y1, x0:x1].ravel()
+                b = Ys[y0 - oy:y1 - oy, x0 - ox:x1 - ox].ravel()
+                if a.std() < 0.01 or b.std() < 0.01:
+                    continue
+                best = max(best, float(np.corrcoef(a, b)[0, 1]))
+    return best
+
+
+def join_faults(g, d, cuts, merged, mean, fps, flashes, holds, findings, soft=()):
     """Frames at a cut that belong to neither shot: a one-frame flash on the join, or a stray frame from elsewhere.
 
     Two kinds: two cut-sized changes within two frames (the frames between them are a shot of one or two frames),
@@ -262,6 +389,10 @@ def join_faults(g, d, cuts, merged, mean, fps, flashes, holds, findings):
                 mixes.append(float(np.abs(X - (w * A + (1 - w) * B)).mean()) / ab)
             if max(mixes) < 0.2:
                 continue
+        # A frame of a slide-in or a grow-in holds the incoming picture, moved or smaller: planned, not a stray frame
+        settled = min(n - 1, frames[-1] + 6)
+        if all(holds_incoming(g[x], g[settled]) >= 0.8 for x in frames):
+            continue
         a = frames[0]
         if any(abs(t(a) - f) <= slack for f in flashes) or inside(t(a), t(frames[-1]), holds, slack):
             continue
@@ -336,7 +467,9 @@ def picture(g, fps, args, findings):
     for i in cuts:
         if not merged or i - merged[-1] > 2:
             merged.append(i)
-    joins = join_faults(g, d, cuts, merged, mean, fps, flashes, holds, findings)
+    soft = soft_cuts(g, fps, merged)
+    joins = join_faults(g, d, cuts, merged, mean, fps, flashes, holds, findings, soft)
+    merged = sorted(merged + soft)
 
     black = (mean < 0.06) & (std < 0.03)
     white = (mean > 0.94) & (std < 0.03)
@@ -453,6 +586,7 @@ def picture(g, fps, args, findings):
     return {
         "frames": n,
         "cuts": [t(i) for i in merged],
+        "soft_cuts": [t(i) for i in soft],
         "cuts_per_minute": round(len(merged) / (n / fps) * 60, 1) if n else 0,
         "shot_seconds": {"shortest": round(min(shots), 2), "median": round(float(np.median(shots)), 2),
                          "longest": round(max(shots), 2)},

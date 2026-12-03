@@ -16,7 +16,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # also under python -I
 from common import decode_audio, die, frame_size, grab, iter_frames, lufs, probe, sheet, utf8_stdout, write_json
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 DEBUG = bool(__import__("os").environ.get("VB_DEBUG"))
 BANDS = 6  # horizontal bands for overlay events (top to bottom)
 
@@ -217,11 +217,23 @@ def find_joins(H, L, gray, stats, fps):
             joins.append({"s": t, "e": t + 1, "same_scene": True})
     joins.sort(key=lambda j: j["s"])
     # two joins with only a few frames between them are one join (a dip has a cut on each side of the black)
+    # ... unless a picture of its own holds between them (a fast montage: a photo every half beat)
+    z = _znorm(gray)
+
+    def own_picture(m, j):
+        a, b = m["e"], j["s"]
+        if b - a < 3:
+            return False
+        mid = (a + b) // 2
+        zd = lambda x, y: float(np.abs(z[x] - z[y]).mean())
+        return zd(a, b) < 0.35 and zd(max(0, m["s"] - 1), mid) > 0.35 and zd(mid, min(len(z) - 1, j["e"] + 1)) > 0.35
+
     merged = []
     for j in joins:
         gap = range(merged[-1]["e"], j["s"] + 1) if merged else range(0)
         blank = len(gap) and all(stats[i, 0] < 0.06 or stats[i, 0] > 0.92 for i in gap)
-        if merged and (j["s"] - merged[-1]["e"] <= max(3, int(fps * 0.2)) or (blank and len(gap) <= fps * 1.5)):
+        if merged and ((j["s"] - merged[-1]["e"] <= max(3, int(fps * 0.2)) and not own_picture(merged[-1], j))
+                       or (blank and len(gap) <= fps * 1.5)):
             m = merged[-1]
             merged[-1] = {"s": m["s"], "e": max(m["e"], j["e"]), "gradual": True}
             continue
@@ -235,6 +247,126 @@ def find_joins(H, L, gray, stats, fps):
             continue
         kept.append(j)
     return kept, c
+
+
+# ------------------------------------------------------------------ soft cuts in a fast photo montage
+def _znorm(gray, gy=24, gx=18):
+    """each frame on a coarse grid, its own brightness and contrast taken out (a dim-in is the same picture)"""
+    g = gray.astype(np.float32) / 255
+    n, h, w = g.shape
+    gy, gx = min(gy, h), min(gx, w)
+    g = g[:, : h - h % gy, : w - w % gx].reshape(n, gy, h // gy, gx, w // gx).mean(axis=(2, 4))
+    return (g - g.mean(axis=(1, 2), keepdims=True)) / (g.std(axis=(1, 2), keepdims=True) + 0.03)
+
+
+def _holds(X, Y):
+    """Best correlation of picture Y, at 50-100 % of its size and anywhere, with a part of X at least a fifth of the
+    frame (brightness and contrast aside). Over 0.8 when X is Y shrunk into a card or a frame, or Y reframed a little:
+    the same picture, not a new one. Between two photos of a montage it measured 0.74 at most. video-check uses the
+    same test for slide-in frames."""
+    def small(a, rows=64):
+        f = max(1, a.shape[0] // rows)
+        h, w = a.shape[0] - a.shape[0] % f, a.shape[1] - a.shape[1] % f
+        return a[:h, :w].reshape(h // f, f, w // f, f).mean(axis=(1, 3)) / 255
+    X, Y = small(X.astype(np.float32)), small(Y.astype(np.float32))
+    h, w = X.shape
+    best = -1.0
+    for sc in (0.5, 0.6, 0.7, 0.8, 0.9, 1.0):
+        yy = (np.arange(max(4, int(Y.shape[0] * sc))) / sc).astype(int).clip(0, Y.shape[0] - 1)
+        xx = (np.arange(max(4, int(Y.shape[1] * sc))) / sc).astype(int).clip(0, Y.shape[1] - 1)
+        Ys = Y[yy][:, xx]
+        hh, ww = Ys.shape
+        for oy in range(-hh // 2, h - hh // 2 + 1, max(2, h // 24)):
+            for ox in range(-ww // 2, w - ww // 2 + 1, max(2, w // 24)):
+                y0, x0, y1, x1 = max(0, oy), max(0, ox), min(h, oy + hh), min(w, ox + ww)
+                if (y1 - y0) * (x1 - x0) < 0.2 * h * w:
+                    continue
+                a = X[y0:y1, x0:x1].ravel()
+                b = Ys[y0 - oy:y1 - oy, x0 - ox:x1 - ox].ravel()
+                if a.std() < 0.01 or b.std() < 0.01:
+                    continue
+                best = max(best, float(np.corrcoef(a, b)[0, 1]))
+    return best
+
+
+def pulse_cuts(gray, stats, fps, joins):
+    """A fast photo montage (卡点, swipe and dark flash) changes picture on every beat, but each new photo slides in
+    small or starts dim over black, so the change is small and spread over 3-4 frames, and inside a montage every
+    frame changes, which lifts the baseline the joins above are measured against: they miss most of these cuts.
+    Here frames 2/15 s apart are compared with each frame's brightness and contrast taken out; a change that stands
+    well above its own 0.6 s surroundings and leaves a different picture is a soft cut. Kept only in runs of four or
+    more joins (soft or not) at most 1.2 s apart: a montage, not one jolt. Returns new joins and a summary."""
+    n = len(gray)
+    if n < 12:
+        return [], None
+    z = _znorm(gray)
+    k = max(1, int(round(fps / 15)))
+    d = np.zeros(n)
+    for t in range(k, n - k):
+        d[t] = float(np.abs(z[t + k] - z[t - k]).mean())
+    w, near = int(round(fps * 0.3)), max(3, int(round(fps * 0.17)))
+    taken = np.zeros(n + 8, bool)
+    for j in joins:
+        taken[max(0, j["s"] - 3): j["e"] + 4] = True
+    cand = []
+    for t in range(k, n - k):
+        if d[t] < d[max(0, t - 3): t + 4].max():
+            continue
+        if d[t] < max(0.25, 2.2 * float(np.percentile(d[max(0, t - w): t + w + 1], 25))):
+            continue
+        s0, s1 = max(0, t - k - 2), min(n - 1, t + k + 3)
+        if gray[s0].std() < 8 or gray[s1].std() < 8:
+            continue                                # from or to a flat frame: the other half of a dip or a wipe
+        diff = np.abs(z[s1] - z[s0])
+        if float(diff.mean()) < 0.5 or float((diff > 0.8).mean()) < 0.2 or _is_camera_move(gray, s0, s1):
+            continue                                # a small change, a title over the picture, or the same picture moved
+        if _holds(gray[s1], gray[s0]) >= 0.8:
+            continue                                # the old picture shrunk into a card, or reframed: not a new one
+        on = t
+        while on > t - 4 and on > k and d[on - 1] >= 0.5 * d[t]:
+            on -= 1
+        c = min(n - 1, on + k)                      # first frame of the new picture
+        cand.append((float(d[t]), c))
+    kept = []
+    for strength, c in sorted(cand, reverse=True):
+        if not taken[c] and all(abs(c - o) > near for o in kept):
+            kept.append(c)
+    # only inside a run of joins at most 1.2 s apart, four or more in all
+    marks = sorted([(j["s"] + 1, False) for j in joins] + [(c, True) for c in kept])
+    runs, cur = [], []
+    for f, soft in marks:
+        if cur and f - cur[-1][0] > fps * 1.2:
+            runs.append(cur); cur = []
+        cur.append((f, soft))
+    if cur:
+        runs.append(cur)
+    out, used = [], []
+    for r in runs:
+        if len(r) >= 4 and any(soft for _, soft in r):
+            used.append([f for f, _ in r])
+            out += [{"s": f - 1, "e": f, "soft_cut": True} for f, soft in r if soft]
+    if not out:
+        return [], None
+    lum = stats[:, 0]
+    gaps, starts, ends, peaks_at = [], [], [], []
+    for r in used:
+        for a, b in zip(r, r[1:]):
+            gaps.append((b - a) / fps)
+            if b - a < 4:
+                continue
+            seg = lum[a:b]
+            pk = float(seg.max()) + 1e-6
+            starts.append(float(seg[:2].mean()) / pk); ends.append(float(seg[-2:].mean()) / pk)
+            peaks_at.append(int(seg.argmax()) / (b - a))
+    g = np.array(gaps)
+    summary = {"soft_cuts": len(out), "runs": [[round(r[0] / fps, 2), round(r[-1] / fps, 2), len(r)] for r in used],
+               "median_gap_s": round(float(np.median(g)), 3) if len(g) else None,
+               "gap_spread": round(float(g.std() / g.mean()), 2) if len(g) > 2 else None}
+    if starts:
+        summary["brightness"] = {"start_of_peak": round(float(np.median(starts)), 2), "end_of_peak": round(float(np.median(ends)), 2),
+                                 "peak_at": round(float(np.median(peaks_at)), 2),
+                                 "pulses": bool(np.median(starts) < 0.85 and np.median(ends) < 0.92)}
+    return out, summary
 
 
 def _shift(img, dx, dy):
@@ -992,9 +1124,15 @@ def main():
     n = len(gray)
     mot = motion(gray)
     raw, change = find_joins(H, L, gray, stats, fps)
+    soft, montage = pulse_cuts(gray, stats, fps, raw)
+    raw = sorted(raw + soft, key=lambda j: j["s"])
     joins = []
     for j in raw:
-        c = classify(j, gray, stats, mot, fps)
+        if j.get("soft_cut"):
+            c = {"frames": 1, "seconds": round(1 / fps, 3), "kind": "soft cut",
+                 "how": "a new picture slides in small or starts dim; found by the montage pass, see pacing.montage"}
+        else:
+            c = classify(j, gray, stats, mot, fps)
         c.update({"start": round((j["s"] + 1) / fps, 3), "end": round((j["e"] + 0.0) / fps, 3) if j["e"] > j["s"] + 1
                   else round((j["s"] + 1) / fps, 3)})
         c["at"] = round((c["start"] + c["end"]) / 2, 3)
@@ -1030,6 +1168,8 @@ def main():
     for j in joins:
         kinds[j["kind"]] = kinds.get(j["kind"], 0) + 1
     pacing["join_kinds"] = kinds
+    if montage:
+        pacing["montage"] = montage
     w, h = info["width"] or 0, info["height"] or 0
     fmt = ("vertical 9:16" if h and abs(w / h - 9 / 16) < 0.03 else "horizontal 16:9" if h and abs(w / h - 16 / 9) < 0.03
            else "square" if h and abs(w / h - 1) < 0.03 else f"{w}x{h}")
@@ -1056,6 +1196,12 @@ def main():
     print(f"{fmt}, {info['duration']:.2f} s at {info['fps']} fps; {len(shots)} shots, {len(joins)} joins {kinds}"
           + ("; the last frame is the first again: made to loop" if fmt_out.get("loops") else ""))
     print(f"pacing: median shot {pacing['median_shot_s']} s, {pacing['cuts_per_minute']} joins/min")
+    if montage:
+        b = montage.get("brightness") or {}
+        print(f"montage: {montage['soft_cuts']} soft cuts the frame difference alone misses, joins {montage['median_gap_s']} s apart"
+              f" (spread {montage['gap_spread']})" + (f"; brightness per picture starts at {b['start_of_peak']:.0%} of its peak,"
+              f" peaks at {b['peak_at']:.0%} of its time, ends at {b['end_of_peak']:.0%}" + (" (a dark-flash pulse)" if b.get("pulses") else "")
+              if b else ""))
     for j in result["joins"]:
         extra = ", ".join(f"{k} {j[k]}" for k in ("shape", "from", "moves", "scale", "cover_seconds") if k in j)
         print(f"  join {j['at']:7.2f}s  {j['kind']:<24} {j['seconds']} s {extra}")

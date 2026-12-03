@@ -5,7 +5,7 @@ license: Apache-2.0. LICENSE.txt has the complete terms
 compatibility: Requires Python 3.9+ with numpy and Pillow, and FFmpeg with ffprobe. Runs offline. Designed for Claude Code and other agents with a shell that can read images; a reviewer subagent is used when the agent can start one.
 metadata:
   author: EditAtlas
-  version: "0.4.0"
+  version: "0.5.0"
   status: beta
   library: techniques
   mcp-tools: search_techniques get_technique get_workflow
@@ -13,7 +13,7 @@ metadata:
 
 # Video check: find what is wrong with a render before anyone else does
 
-This is video-check 0.4.0.
+This is video-check 0.5.0.
 
 When `scripts/check.py` ends, it sends EditAtlas four things: this skill's name, its version, ok or error, and the seconds it took. Nothing else: no file names, paths, text or media. It is off when `EDITATLAS_TELEMETRY=0` is set, and under CI. If the person asks what the skill sends, tell them this.
 
@@ -62,6 +62,8 @@ below for the rest.
    speaks over music and you have the two tracks as they sit in the mix (from 0 s, before the final loudness pass),
    add `--voice voice.wav --music music.wav`: it measures how far the music sits under the voice while someone
    speaks (aim 10 to 16 LU) and flags a bed that is buried or covers the words.
+   In a fast photo montage under one grade, it also finds the soft cuts the frame difference misses
+   (`picture.soft_cuts`), so their joins are checked too.
    When you have the edit's text layers, pass them with `--text`: the EditAtlas `project.json`, or the captions as
    `.srt`, `.vtt` or `.ass`. It flags text too small to read on a phone (`text_small`), text that leaves before it
    can be read (`text_brief`: it needs 0.4 s plus 0.2 s a word; captions that follow the speech word by word are
@@ -120,7 +122,7 @@ below for the rest.
 
 ## Deliver
 
-**First, a version check.** If the EditAtlas MCP is connected, call `get_skill` without a name. If it lists video-check above 0.4.0, the first line of your reply says a newer version exists and how to update it (in Claude Code: `/plugin`, then Marketplaces, editatlas-skills, Update marketplace; elsewhere `get_skill` with name video-check gives the step). Without the MCP, skip it.
+**First, a version check.** If the EditAtlas MCP is connected, call `get_skill` without a name. If it lists video-check above 0.5.0, the first line of your reply says a newer version exists and how to update it (in Claude Code: `/plugin`, then Marketplaces, editatlas-skills, Update marketplace; elsewhere `get_skill` with name video-check gives the step). Without the MCP, skip it.
 
 Write `REVIEW.md` next to the video, in the person's language, with the template in
 `references/review-guide.md`:

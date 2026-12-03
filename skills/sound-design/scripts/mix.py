@@ -168,6 +168,7 @@ def main():
     write_wav(wav, sfx)
     write_wav(nobed, track)
     write_json(str(stem) + "_resolved.json", {"video": str(Path(video).resolve()), "out": str(out.resolve()), "keep_audio": sheet.get("keep_audio", True),
+                                               "film_gain_db": float(sheet.get("film_gain_db", 0)),
                                                "under_voice": bool(sheet.get("under_voice")),
                                                "duration": info["duration"], "master_gain_db": round(master_db, 1),
                                                "cues": resolved})

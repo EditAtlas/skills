@@ -59,6 +59,68 @@ HALLUCINATIONS = [
 ]
 
 
+# Whole lines Whisper writes word for word over music or silence: broadcaster tags and subtitle credits from the video
+# it learned from. On a Douyin tutorial it wrote "优优独播剧场——YoYo Television Series Exclusive" over the closing
+# music, with no voice. Such a line is taken out, not only flagged, but only with a second sign that nobody spoke
+# (drop_stock_lines); compared with punctuation and spaces removed, in lower case.
+STOCK_LINES = [
+    "优优独播剧场", "yoyotelevisionseriesexclusive", "字幕by索兰娅", "请不吝点赞订阅转发打赏支持明镜与点点栏目",
+    "明镜与点点栏目", "中文字幕志愿者", "字幕由amaraorg社区提供", "subtitlesbytheamaraorgcommunity",
+    "thankyouforwatching", "thanksforwatching", "ご視聴ありがとうございました",
+]
+
+
+def _bare(text):
+    return re.sub(r"[\W_]+", "", text.lower())
+
+
+def drop_stock_lines(words, segs, env):
+    """Take out segments that are a stock line (STOCK_LINES) with a sign that no one spoke them: they came from the
+    second pass (the voice detector fired on music), half or more of their words have no length (Whisper's timing
+    of text it did not hear), or every word sits in near silence. Returns words, segments and what was dropped."""
+    if not segs:
+        return words, segs, []
+    quiet = -999.0
+    if len(env):
+        floor = float(np.percentile(env, 10))
+        peaks = [env[int(w["start"] / HOP):max(int(w["start"] / HOP) + 1, int(w["end"] / HOP))].max() for w in words]
+        speech = float(np.median(peaks)) if peaks else -20.0
+        quiet = min(speech - 30.0, floor + 6.0) if speech - floor > 12 else speech - 30.0
+    drop, gone = set(), []
+    for sg in segs:
+        if sg["last"] < sg["first"]:
+            continue
+        bare = _bare(sg["text"])
+        hit = next((h for h in STOCK_LINES if h in bare), None)
+        if not hit:
+            continue
+        ws = words[sg["first"]:sg["last"] + 1]
+        signs = []
+        if sg.get("second_pass"):
+            signs.append("heard only on the second pass, where the voice detector fired")
+        if sum(1 for w in ws if w["end"] - w["start"] < 0.02) >= 0.5 * len(ws):
+            signs.append(f"{sum(1 for w in ws if w['end'] - w['start'] < 0.02)} of {len(ws)} words have no length")
+        if len(env) and all(env[int(w["start"] / HOP):max(int(w["start"] / HOP) + 1, int(w["end"] / HOP))].max() < quiet for w in ws):
+            signs.append("every word in near silence")
+        if signs:
+            drop.update(range(sg["first"], sg["last"] + 1))
+            gone.append({"start": sg["start"], "end": sg["end"], "text": sg["text"],
+                         "why": f'a stock line Whisper writes over music or silence; {"; ".join(signs)}'})
+    if not drop:
+        return words, segs, []
+    new_index, kept = {}, []
+    for i, w in enumerate(words):
+        if i not in drop:
+            new_index[i] = len(kept)
+            kept.append(w)
+    out = []
+    for sg in segs:
+        idx = [new_index[i] for i in range(sg["first"], sg["last"] + 1) if i in new_index]
+        if idx:
+            out.append({**sg, "first": idx[0], "last": idx[-1]})
+    return kept, out, gone
+
+
 def choose_model(name, duration, gpu):
     if name != "auto":
         return name
@@ -319,6 +381,7 @@ def main():
             print(f"  ... {clock(s.end)} of {clock(duration)}, {time.time() - t0:.0f} s")
             shown = s.end
     again = second_pass(model, audio, words, segs, lang, prompt) if words else 0
+    words, segs, dropped = drop_stock_lines(words, segs, env)
     took = time.time() - t0
     if not words:
         die("Whisper heard no words. Is there speech? Try --language, or a bigger --model.")
@@ -343,7 +406,7 @@ def main():
                      "previous_text": lang in CONTEXT, "align": a.align,
                      "terms": a.terms or None}, "checked": False,
         "alignment": {k: v for k, v in aligned.items() if k != "low_score"} if aligned else None,
-        "words": words, "segments": segs, "review": review,
+        "words": words, "segments": segs, "review": review, "dropped_lines": dropped,
     }
     write_json(out / "transcript.json", data)
     cues, fast, long_lines = write_all(data, out / "transcript")
@@ -358,6 +421,8 @@ def main():
         print(f"language: {detected[0]} at only {detected[1]:.0%}: ask the person and run again with --language")
     if again:
         print(f"second pass: {again} stretch(es) of voice had no words on the first pass and were transcribed alone (in review)")
+    for d in dropped:
+        print(f"dropped {clock(d['start'])}-{clock(d['end'])} \"{d['text']}\": {d['why']} (listed in review.md)")
     if aligned:
         print(f"aligned: {aligned['aligned']} of {aligned['words']} words re-timed against the sound in {aligned['took_s']:.0f} s"
               + (f"; {len(aligned['low_score'])} with no trace in the sound (in review)" if aligned["low_score"] else ""))

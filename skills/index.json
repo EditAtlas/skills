@@ -49,7 +49,7 @@
     {
       "name": "sound-design",
       "description": "Sound-design a finished video with real sound effects from the EditAtlas library (2,278 described sounds, public, downloadable from GitHub with SHA-256 checks). Finds the moments in the picture, lets you look at them as frame sheets, picks sounds by description and measured numbers, places each on its exact frame at a level set by its role, keeps or replaces the film's own music and voice, renders a new MP4 plus a separate SFX WAV, and checks the result in numbers (sync, pace, holes, loudness, mono) before you show it. Use it whenever someone asks to add sound effects, SFX, whooshes, pops, clicks, hits, UI sounds or \"sound design\" to a video, reel, short, promo, motion graphic, product demo or talking-head edit; says a video \"feels silent\", \"needs sound\", \"thêm hiệu ứng âm thanh\", \"lồng SFX\", \"thêm tiếng động\"; or wants EditAtlas sounds placed on a video rather than just found. Not for composing music or generating sound.",
-      "version": "0.4.5",
+      "version": "0.5.0",
       "status": "beta",
       "libraries": [
         "sfx"
@@ -93,7 +93,7 @@
     {
       "name": "transcribe",
       "description": "Transcribe the speech in a video or audio file on the person's own machine with Whisper (faster-whisper), with a time for every word, then check it, write SRT/VTT subtitles, and list what an edit could cut (long silences, filler words like um, uh, ờ, ừm, and repeated takes). The checked word-level transcript is what EditAtlas caption techniques, silence and filler removal, retake selection and every template's verified_transcript input need. Use it whenever someone wants a transcript, subtitles, captions or an SRT from a video; asks to \"trích lời\", \"lấy lời thoại\", \"chuyển giọng nói thành chữ\", \"làm phụ đề\", \"làm sub\", \"cắt khoảng lặng\", \"bỏ ờ ừm\", \"speech to text\", \"Whisper\"; or starts an EditAtlas edit that needs word times, even if they never say \"transcript\". Installs Whisper only after asking. Not for translating, cleaning up audio, separating a voice from music, or making a voice.",
-      "version": "0.3.4",
+      "version": "0.3.5",
       "status": "beta",
       "libraries": [
         "techniques",
@@ -116,7 +116,7 @@
     {
       "name": "video-breakdown",
       "description": "Break down a video someone likes shot by shot and name what it does, to make one like it. Measures cuts and transitions (dissolve, dip, wipe, shape, iris, push, zoom, flash), camera moves, text and graphics and their timing, text colours, fonts and size, backgrounds, look and pacing; strips or tiles that change one at a time (钢琴卡点 photo strips); and listens to the voice's pace, music sections with their own tempo and lifts, sound effects off the beat, picture moments on the beat. You look at the frames and report EditAtlas techniques, sounds and a recipe. Use it when someone shares a video they like and asks what effect, transition or edit is in it, or how to remake it; says \"video này dùng hiệu ứng gì\", \"phân tích video mẫu\", \"làm sao để edit giống video này\", \"hiệu ứng chuyển cảnh này tên gì\", \"what transition is this\"; or asks why their remake does not look like the reference. Works on local files and screen recordings. Not for downloading from TikTok or YouTube, telling filmed from AI footage, or editing.",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "status": "beta",
       "libraries": [
         "techniques",
@@ -140,7 +140,7 @@
     {
       "name": "video-check",
       "description": "Check a finished video before the person sees it or posts it, then fix what is wrong. Measures the file (size, frame rate, pixel format, length), picture faults (black or white frames, frozen stretches, one-frame glitches and wrong frames at cuts, stutter, loop seams), sound (loudness, clipping, silences, abrupt ends) and text too small or too brief for a phone; makes frame sheets at phone size and a strip around each cut; a reviewer who has not seen your plan judges them by the kind of video (tutorial, talking head, ad, reel, film) and, from round 2, checks each claimed fix on the new frames. Fix the worst three, render again, at most three rounds. Use it after rendering any edit, and when someone asks to check a video before sending or posting it, says \"kiểm tra video trước khi gửi\", \"xem lại bản dựng\", \"video này có lỗi gì không\", \"review my edit\", \"QA this render\". Works on a local file. Not for breaking down someone else's video (use video-breakdown) or for judging footage the person has not edited.",
-      "version": "0.4.0",
+      "version": "0.5.0",
       "status": "beta",
       "libraries": [
         "techniques"

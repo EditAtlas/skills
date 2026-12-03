@@ -166,6 +166,9 @@ def write_review(transcript, path):
         lines.append(f"| {span} | {clock(words[i]['start'])} | {heard} | {ctx} | {r['why']} | {r.get('fix', '')} |")
     if not review:
         lines.append("| - | - | - | - | nothing flagged; still read it once | |")
+    for d in transcript.get("dropped_lines", []):
+        lines += ["", f"Taken out at {clock(d['start'])}-{clock(d['end'])}: \"{d['text']}\" ({d['why']}). If someone did say it, "
+                  "run transcribe again and keep it."]
     if transcript.get("edits"):
         lines += ["", f"{len(transcript['edits'])} edit(s) made with fix.py; checked: {transcript.get('checked', False)}."]
     Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")

@@ -88,6 +88,34 @@ brand-guideline reel, looping banners, 3 to 82 s):
 | `snap zoom or punch-in` | same picture, suddenly closer | `snap zoom`, `punch in` |
 | `jump cut` | same scene, small jump | `jump cut` |
 | `gradual (...)` | something else: look at the frames | describe what you see |
+| `soft cut` | a new picture in a fast montage that slides in small or starts dim (found by the montage pass below) | `beat swipe`, `photo montage on beat`, `dark flash`; read `pacing.montage` |
+
+### Fast photo montages (`pacing.montage`, analyze.py 0.5.0)
+
+In a 卡点 photo montage every picture changes on the beat, but each one slides in at 50-70 % of its size or starts
+dim over black, so the frame changes little and over 3-4 frames, and inside the montage every frame changes, which
+lifts the bar the joins above are measured against. A second pass compares frames 2/15 s apart with each frame's
+brightness and contrast taken out, and keeps a change that stands well above its own 0.6 s and leaves another
+picture (not the same picture moved, not a title over it, not from or to a flat frame), only inside a run of four
+or more joins at most 1.2 s apart. Those joins are `soft cut`, and `pacing.montage` gives:
+
+| Field | Meaning |
+|---|---|
+| `soft_cuts` | joins this pass added |
+| `runs` | each montage: first and last join in seconds, how many joins |
+| `median_gap_s`, `gap_spread` | the beat of the montage; spread under 0.1 is a steady one picture a beat |
+| `brightness` | per picture, the mean brightness at its start and end as a share of its peak, and where the peak falls; `pulses` is true when pictures start and end dimmer (a dark-flash or opacity pulse, 闪黑 / 渐显渐隐) |
+
+Measured 2026-12-03 on a Douyin 滑屏闪黑卡点 result: 2 of 17 picture changes found before, 17 of 17 with this pass,
+each within a frame; joins 0.433 s apart (140 BPM), pictures start at 75 % of their peak and end at 85 %. On a
+remake: 17 of 17 (start 55 %, end 59 %), and on a remake with half-beat flashes 21 of 24 where before one false
+2.9 s join swallowed a whole bar (two joins a few frames apart are no longer merged when a picture of its own holds
+between them). On 43 EditAtlas template previews it added 5 soft cuts in 3: 1 real (a new photo behind a card that
+shrinks away) and 4 false (the end of an iris reveal, a photo shrinking into a polaroid card twice, a stage light
+flaring). A picture that holds the one before it, shrunk into a card or reframed (correlation 0.8 or more), is not a
+soft cut; that took out a punch-in on one talking shot. So check every soft cut outside a real montage on the
+sheets. It does not see a picture that grows from the middle with no slide and no dimming, or a pull back from a
+tile into a wall of pictures (one continuous zoom).
 
 ## Shots
 
