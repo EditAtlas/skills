@@ -5,7 +5,7 @@ license: Apache-2.0. LICENSE.txt has the complete terms
 compatibility: Requires Python 3.9+ with numpy and Pillow, FFmpeg with ffprobe, and network access to raw.githubusercontent.com (or a local clone of EditAtlas/sfx). Designed for Claude Code and other agents with a shell.
 metadata:
   author: EditAtlas
-  version: "0.5.0"
+  version: "0.6.0"
   status: beta
   library: sfx
   mcp-tools: search_sfx get_sfx
@@ -13,7 +13,7 @@ metadata:
 
 # Sound design: real sounds on a finished video
 
-This is sound-design 0.5.0.
+This is sound-design 0.6.0.
 
 When `scripts/mix.py` ends, it sends EditAtlas four things: this skill's name, its version, ok or error, and the seconds it took. Nothing else: no file names, paths, text or media. It is off when `EDITATLAS_TELEMETRY=0` is set, and under CI. If the person asks what the skill sends, tell them this.
 
@@ -40,15 +40,23 @@ python SKILL/scripts/sounds.py info sfx-ID sfx-ID                       # downlo
 python SKILL/scripts/sounds.py sheet sfx-ID sfx-ID --out work/c.png     # waveform + spectrogram of candidates
 python SKILL/scripts/mix.py work/cues.json --out result/FILM_sfx.mp4    # MP4 + _track.wav + _resolved.json
 python SKILL/scripts/check.py result/FILM_sfx_resolved.json --moments work/moments/moments.json --listen-out result/listen.wav
-python SKILL/scripts/beat_grid.py MUSIC.mp3 --fps 30 --out work/beats.json  # tempo, first beat, every beat, bar starts, frames
+python SKILL/scripts/beat_grid.py MUSIC.mp3 --fps 30 --out work/beats.json  # tempo, every beat, bar starts, drops, frames
 ```
 
 When the film has music with a beat, or you are cutting a new edit to a track, run `beat_grid.py` on the music before
 placing anything: put accents and cuts on `beats` (or `beat_frames`), and big moments on `bar_starts`. It prints
 `weak` when the music has no steady beat (piano, lullabies, speech); then place by the picture and say so. Bar
 starts are a guess from the kick: listen to the first two bars, or ask the person, before cutting a montage on them.
-Measured on generated tracks at 92, 120 and 160.25 BPM: tempo within 0.3 %, every beat within 16 ms (half a frame
-at 30 fps), bar starts right. On five real music clips nobody checked the tempo by ear.
+`drops` lists the beats where the track opens up (6 dB or more louder than the four beats before), strongest first:
+land the big moment (the reveal, midnight, the title) on the one you mean, and listen first, because a quiet bridge
+can open up more than the real drop. A heavily compressed track can have none; then use a bar start.
+When loud off-beat hats or claps pull the grid half a beat late, it moves to the half where the kick is.
+Measured on 12 generated tracks at 92, 120, 136 and 160.25 BPM (plain, loud off-beat hats, build-pause-drop): tempo
+within 0.2 %, every beat within 16 ms (half a frame at 30 fps) on 12 of 12 (8 of 12 before 0.2.0, which sat half
+a beat late under the hats), the drop within 13 ms on 4 of 4. On 19 real Pixabay and Mixkit tracks: one was half
+a beat off (a 136 BPM new year track; now within 3 ms of the drop picked by ear, which `drops` lists first), the
+other 18 grids did not move. Of three drops picked by ear in posted reels, `drops` lists two (first and second) and
+misses one that is only 1 dB louder than its build.
 
 Sounds come from `https://raw.githubusercontent.com/EditAtlas/sfx/main/` and are cached in
 `~/.cache/editatlas-sfx` (`EDITATLAS_SFX_CACHE` moves it). With a local clone of EditAtlas/sfx, pass
@@ -165,7 +173,7 @@ if the moment is the sound's peak, switch that cue to `anchor: peak`. Two or thr
 
 ## 6. Deliver
 
-**First, a version check.** If the EditAtlas MCP is connected, call `get_skill` without a name. If it lists sound-design above 0.5.0, the first line of your reply says a newer version exists and how to update it (in Claude Code: `/plugin`, then Marketplaces, editatlas-skills, Update marketplace; elsewhere `get_skill` with name sound-design gives the step). Without the MCP, skip it.
+**First, a version check.** If the EditAtlas MCP is connected, call `get_skill` without a name. If it lists sound-design above 0.6.0, the first line of your reply says a newer version exists and how to update it (in Claude Code: `/plugin`, then Marketplaces, editatlas-skills, Update marketplace; elsewhere `get_skill` with name sound-design gives the step). Without the MCP, skip it.
 
 Give the person:
 

@@ -3,11 +3,14 @@
 
     python beat_grid.py music.mp3 [--fps 30] [--out work/beats.json] [--bpm 120] [--beats-per-bar 4]
 
-Prints the tempo, the first beat and how sure the grid is, and writes the JSON. With --fps every beat also gets
+Prints the tempo, the first beat, how sure the grid is and where the music drops, and writes the JSON. With --fps every beat also gets
 its frame number at that rate, ready for cuts, titles or sounds. --bpm skips the tempo search when you know it.
 
 How: a spectral-flux onset curve, its autocorrelation for tempo candidates folded into 70-180 BPM, then a search
-of tempo (within 3 %) and phase that puts the beats on onsets, each beat snapped to its onset. Bar starts are the
+of tempo (within 3 %) and phase that puts the beats on onsets, each beat snapped to its onset. Busy hi-hats and
+off-beat snares can pull that phase half a beat late, so the grid then moves to whichever half carries the kick
+(the low end under 200 Hz). Drops are the beats where the sound gets much louder than the four beats before,
+strongest first: a build, a pause or a riser that opens into the full band. Bar starts are the
 beat in each group of beats-per-bar with the most low-end onset energy (the kick): a guess, so listen to the first
 two bars before cutting on them. The same method as video-breakdown's analyze.py, measured there on real shorts.
 """
@@ -19,7 +22,7 @@ from pathlib import Path
 
 import numpy as np
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 SR = 22050
 HOP = 256
 FT = HOP / SR
@@ -77,8 +80,15 @@ def candidates(env):
     return found
 
 
-def grid(env, bpm):
-    """Refine the tempo (within 3 %) and phase so the beats sit on onsets, then snap each beat to its onset."""
+def kick_at(low, times):
+    """Mean low-end onset strength at these times, each the largest within a frame either side."""
+    idx = np.clip(np.round((np.asarray(times) - CENTER) / FT).astype(int), 1, len(low) - 2)
+    return float(np.maximum.reduce([low[idx - 1], low[idx], low[idx + 1]]).mean())
+
+
+def grid(env, bpm, low=None):
+    """Refine the tempo (within 3 %) and phase so the beats sit on onsets, then snap each beat to its onset.
+    With the low-end curve, move the phase by half a beat when the other half carries clearly more kick."""
     envs = np.maximum.reduce([np.roll(env, k) for k in (-2, -1, 0, 1, 2)])
     med = float(np.median(env[env > 0])) + 1e-9 if (env > 0).any() else 1.0
     le = np.log1p(envs / med)
@@ -93,12 +103,22 @@ def grid(env, bpm):
                 best = (v, b, ph)
     _, bpm, phase = best
     period = 60 / bpm / FT
-    beats = []
-    for x in np.arange(phase, len(env), period):
-        i = int(round(x))
-        lo, hi = max(0, i - 2), min(len(env), i + 3)
-        if hi > lo:
-            beats.append((lo + int(np.argmax(env[lo:hi]))) * FT + CENTER)
+
+    def place(ph):
+        out = []
+        for x in np.arange(ph, len(env), period):
+            i = int(round(x))
+            lo, hi = max(0, i - 2), min(len(env), i + 3)
+            if hi > lo:
+                out.append((lo + int(np.argmax(env[lo:hi]))) * FT + CENTER)
+        return out
+    beats = place(phase)
+    # Loud off-beat hats or snares can win the phase search; the kick then sits halfway between the beats.
+    # Move the grid by half a beat only when the halfway points carry clearly more low end (1.5 times or more).
+    if low is not None and len(beats) > 8:
+        on, off = kick_at(low, beats), kick_at(low, [t + period * FT / 2 for t in beats[:-1]])
+        if off > 1.5 * on:
+            beats = place((phase + period / 2) % period)
     # The grid reaches back to the start of the file; drop the beats before the music starts playing.
     strength = np.array([env[min(len(env) - 1, int(round((t - CENTER) / FT)))] for t in beats])
     if len(strength):
@@ -106,6 +126,32 @@ def grid(env, bpm):
         first = next((k for k, v in enumerate(strength) if v > floor), 0)
         beats = beats[first:]
     return float(bpm), beats
+
+
+def drops(x, beats, beat_s, top=3):
+    """Beats where the sound gets much louder than the four beats before: (time, rise in dB), strongest first.
+    Each needs a rise of 6 dB or more, and the four beats after it in the loudest half of the track."""
+    k = len(x) // HOP
+    if k < 8 or len(beats) < 9:
+        return []
+    rms = np.sqrt(np.mean(x[:k * HOP].reshape(k, HOP).astype(np.float64) ** 2, axis=1)) + 1e-6
+    db = 20 * np.log10(rms)
+    loud = float(np.median(db))
+    span = int(round(4 * beat_s / FT))
+    found = []
+    for t in beats:
+        i = int(round(t / FT))
+        if i - span < 0 or i + span > k:
+            continue
+        before = 10 * np.log10(np.mean(rms[i - span:i - 2] ** 2))
+        after = 10 * np.log10(np.mean(rms[i:i + span] ** 2))
+        if after - before >= 6 and after >= loud:
+            found.append((float(t), float(after - before)))
+    kept = []
+    for t, r in sorted(found, key=lambda f: -f[1]):
+        if all(abs(t - u) > 8 * beat_s for u, _ in kept):
+            kept.append((t, r))
+    return kept[:top]
 
 
 def bar_starts(beats, low, per_bar):
@@ -139,7 +185,8 @@ def main():
     if not found:
         sys.exit(f"beat_grid: no steady beat found in {src}; cut to phrases or to the picture instead")
     bpm, strength = found[0]
-    bpm, beats = grid(env, bpm)
+    bpm, beats = grid(env, bpm, low)
+    drop_list = drops(x, beats, 60 / bpm)
     offset, bar_share = bar_starts(beats, low, a.beats_per_bar)
     bars = beats[offset::a.beats_per_bar]
     result = {
@@ -149,6 +196,7 @@ def main():
         "steady": strength is None or strength >= 0.12,
         "other_tempi": [{"bpm": round(b, 1), "strength": round(s, 2)} for b, s in found[1:]],
         "beats_per_bar": a.beats_per_bar, "bar_start_offset": offset, "bar_start_share": bar_share,
+        "drops": [{"t": round(t, 3), "rise_db": round(r, 1)} for t, r in drop_list],
         "beats": [round(t, 3) for t in beats], "bar_starts": [round(t, 3) for t in bars],
     }
     if a.fps:
@@ -164,6 +212,11 @@ def main():
         print("other tempi it could be: " + ", ".join(f"{t['bpm']} BPM" for t in result["other_tempi"]))
     print(f"bar starts (a guess from the kick, {a.beats_per_bar} beats a bar): beat {offset + 1} of each bar, first at "
           f"{result['bar_starts'][0] if bars else '-'} s. Listen to the first two bars before cutting on them.")
+    if drop_list:
+        print("drops (the sound opens up on this beat, strongest first): "
+              + ", ".join(f"{t:.3f} s (+{r:.0f} dB)" for t, r in drop_list) + ". Listen before landing the big moment on one.")
+    else:
+        print("drops: none; the track does not open up anywhere by 6 dB, so place the big moment on a bar start.")
     print(f"wrote {out}")
 
 
