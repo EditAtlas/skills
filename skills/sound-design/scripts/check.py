@@ -12,6 +12,8 @@ from pathlib import Path
 
 import numpy as np
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # also under python -I
 from common import SR, db, decode, die, envelope, lufs, utf8_stdout, window_db, write_json
 
 HEAVY = {"hit", "impact", "boom"}

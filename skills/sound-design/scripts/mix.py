@@ -13,11 +13,15 @@ Cue sheet:
   "cues": [
     {"t": 1.20, "id": "sfx-...", "role": "whoosh", "label": "card slides in"},
     {"t": 2.05, "id": "sfx-...", "role": "hit", "gain_db": -2, "max_len": 1.2},
-    {"t": 0.00, "id": "sfx-...", "role": "ambience", "bed": true}           # one bed under the whole film
+    {"t": 0.00, "id": "sfx-...", "role": "ambience", "bed": true},          # one bed under the whole film
+    {"t": 3.40, "file": "sfx/door-latch.wav", "role": "foley", "title": "door latch"}  # a sound not in the library
   ]
 }
 Per cue: anchor start|peak|end (default by role), gain_db, max_len (s, then a fade), fade_in, fade_out,
 offset_in (s into the file to start from), pan (-1..1).
+A cue with "file" instead of "id" places a sound file on this computer (the person's own recording, or a sound from
+another free source): the path is relative to the cue sheet, "role" is required and "title" names it in the report.
+It is levelled and checked like a library sound.
 """
 import argparse
 import json
@@ -27,7 +31,7 @@ import numpy as np
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # also under python -I
-from common import (ROLE_ANCHOR, ROLE_PEAK_DB, SR, by_id, db, decode, die, fetch, load_index, lufs, measured,
+from common import (ROLE_ANCHOR, ROLE_PEAK_DB, SR, by_id, db, decode, die, fetch, load_index, lufs, measure, measured,
                     probe, run, utf8_stdout, window_db, write_json)
 
 SFX_ONLY_LUFS = -16.0  # a film whose sound is only these sounds is brought to this loudness (social video sits -14..-16)
@@ -100,9 +104,20 @@ def main():
     bed = np.zeros((n, 2), np.float32)
     resolved = []
     for k, cue in enumerate(sorted(sheet.get("cues", []), key=lambda c: c["t"])):
-        s = table.get(cue.get("id")) or die(f"cue {k} at {cue.get('t')}: unknown id {cue.get('id')}")
-        path = fetch(s, a.cache, mirror)
-        m = measured(s, a.cache, mirror)
+        if cue.get("file"):
+            # a sound the library does not have (2026-12-09: a Christmas reel needed a fireplace, footsteps on snow and a
+            # match strike; 7 of its 17 sounds came from Mixkit and could not go through this script)
+            path = (Path(a.sheet).resolve().parent / cue["file"]).resolve()
+            if not path.is_file():
+                die(f"cue {k} at {cue.get('t')}: no file {path}")
+            if not cue.get("role"):
+                die(f"cue {k} at {cue.get('t')}: a file cue needs \"role\" (it sets the level)")
+            s = {"id": "file:" + path.name, "title": cue.get("title") or path.stem, "category": cue["role"]}
+            m = measure(path)
+        else:
+            s = table.get(cue.get("id")) or die(f"cue {k} at {cue.get('t')}: unknown id {cue.get('id')}")
+            path = fetch(s, a.cache, mirror)
+            m = measured(s, a.cache, mirror)
         if cue.get("bed"):
             x = decode(path)
             if len(x) == 0:

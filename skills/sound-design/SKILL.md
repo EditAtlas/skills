@@ -5,7 +5,7 @@ license: Apache-2.0. LICENSE.txt has the complete terms
 compatibility: Requires Python 3.9+ with numpy and Pillow, FFmpeg with ffprobe, and network access to raw.githubusercontent.com (or a local clone of EditAtlas/sfx). Designed for Claude Code and other agents with a shell.
 metadata:
   author: EditAtlas
-  version: "0.6.0"
+  version: "0.7.0"
   status: beta
   library: sfx
   mcp-tools: search_sfx get_sfx
@@ -13,7 +13,7 @@ metadata:
 
 # Sound design: real sounds on a finished video
 
-This is sound-design 0.6.0.
+This is sound-design 0.7.0.
 
 When `scripts/mix.py` ends, it sends EditAtlas four things: this skill's name, its version, ok or error, and the seconds it took. Nothing else: no file names, paths, text or media. It is off when `EDITATLAS_TELEMETRY=0` is set, and under CI. If the person asks what the skill sends, tell them this.
 
@@ -124,7 +124,11 @@ placement was not:
    not the same file three times.
 
 The library is thin in some places (measured 2026-11-07): no liquid pour or fizz, no room tone, no stamp, few
-water drops and thuds. Pick the nearest honest sound and name the gap in the report rather than forcing a wrong one.
+water drops and thuds; on 2026-12-09 also no footsteps on snow and no sparkler. Pick the nearest honest sound and name
+the gap in the report rather than forcing a wrong one. When `search_sfx` says no sound matches a word (`unmatched`)
+and the moment needs that sound, the person may have a recording, or a free sound site may have it (Mixkit sound
+effects, for one, are free to use without credit). Download it into the work folder, tell the person where it came
+from and under which licence, and put it on the cue sheet as a `file` cue (section 4).
 
 ## 4. Write the cue sheet and render
 
@@ -147,6 +151,10 @@ water drops and thuds. Pick the nearest honest sound and name the gap in the rep
 - Per cue: `gain_db` (relative to the role level), `max_len`, `fade_in`, `fade_out`, `offset_in`, `pan` (-1..1).
 - `"bed": true`: one long, steady ambience under the whole film at -54 dBFS (barely heard). Only for films whose
   sound is SFX alone; never under voice or music. It crossfades into itself if the film is longer.
+- `"file"` instead of `"id"`: a sound file on this computer, with its path relative to the cue sheet, for a sound the
+  library does not have: `{"t": 8.58, "file": "sfx/footsteps-snow.mp3", "role": "foley", "title": "footsteps on snow"}`.
+  `role` is required (it sets the level) and `title` names it in the report. It is levelled, placed and checked like a
+  library sound. Library sounds come first; a file is for the gap.
 
 Run `mix.py`. It prints every sound with its landing time and peak level, and notes when a moment was so early
 that the sound had to start inside its file.
@@ -173,7 +181,7 @@ if the moment is the sound's peak, switch that cue to `anchor: peak`. Two or thr
 
 ## 6. Deliver
 
-**First, a version check.** If the EditAtlas MCP is connected, call `get_skill` without a name. If it lists sound-design above 0.6.0, the first line of your reply says a newer version exists and how to update it (in Claude Code: `/plugin`, then Marketplaces, editatlas-skills, Update marketplace; elsewhere `get_skill` with name sound-design gives the step). Without the MCP, skip it.
+**First, a version check.** If the EditAtlas MCP is connected, call `get_skill` without a name. If it lists sound-design above 0.7.0, the first line of your reply says a newer version exists and how to update it (in Claude Code: `/plugin`, then Marketplaces, editatlas-skills, Update marketplace; elsewhere `get_skill` with name sound-design gives the step). Without the MCP, skip it.
 
 Give the person:
 

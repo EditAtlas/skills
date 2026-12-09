@@ -12,6 +12,9 @@ import re
 
 import numpy as np
 
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # also under python -I
 from common import (by_id, decode, fetch, load_index, measured, utf8_stdout, SR, die)
 
 # Words people use for a sound that the titles often avoid. Each query word also matches its synonyms.

@@ -14,6 +14,8 @@ from pathlib import Path
 
 import numpy as np
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # also under python -I
 from common import decode, need, probe, utf8_stdout, window_db, write_json, run
 
 W = 96  # analysis width in pixels
