@@ -102,6 +102,46 @@ def audibility(cues, track, rest):
     return out
 
 
+# Under a voice, a sound's loudest 50 ms should sit this far under the voice's loudest 50 ms within VOICE_NEAR_S of it.
+# Feedback 2026-12-12 (a food review with source foley): the person found the mix too loud with foley 2-5 dB under the
+# dialogue and dings 7 dB under, and kept it after every sound came down 6 dB (foley 8-11 dB under, UI and whooshes
+# 15-18). Lowering every sound instead buries most of them (a test film, 2026-12-14: 4 of 6 buried at 14 LU under the
+# voice, 2 of 6 at 8), so only a sound that is heard and this close to the voice is named: closer than VOICE_LOUD_DB is
+# flagged, closer than VOICE_GAP_DB gets a note. A buried sound is not named here: its level says little about how loud
+# it sounds (a low whoosh 5.5 dB under the voice added 0.1 dB in 2.5-8 kHz).
+VOICE_LOUD_DB = 6.0
+VOICE_GAP_DB = 8.0
+VOICE_NEAR_S = 1.0
+
+
+def peak50(x, a, b):
+    """Loudest 50 ms RMS of mono x between samples a and b, in dBFS (-120 when there is nothing)."""
+    seg = x[max(0, a):max(0, b)]
+    n = int(0.05 * SR)
+    if len(seg) < n:
+        return -120.0
+    e = np.convolve(seg.astype(np.float64) ** 2, np.ones(n) / n, "valid")
+    return float(10 * np.log10(e.max() + 1e-12))
+
+
+def over_voice(cues, track, film):
+    """Per sound under a voice: how many dB its loudest 50 ms sits under the voice's loudest 50 ms nearby, or None
+    when no voice is near (a sound in a pause may stand out)."""
+    out = []
+    t_mono, f_mono = track.mean(axis=1), film.mean(axis=1)
+    for c in cues:
+        if c.get("bed") or "placed_at" not in c:
+            continue
+        a = int(max(0.0, c["placed_at"]) * SR)
+        b = min(len(t_mono), a + int(float(c.get("len_s") or 1.0) * SR))
+        near = int(VOICE_NEAR_S * SR)
+        voice = peak50(f_mono, a - near, b + near)
+        if voice < -45:
+            continue
+        out.append((c, round(voice - peak50(t_mono, a, b), 1)))
+    return out
+
+
 def main():
     utf8_stdout()
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -165,8 +205,22 @@ def main():
             rest = rest[:len(full)] * 10 ** (float(R.get("film_gain_db", 0)) / 20)
             if len(rest) < len(full):
                 rest = np.concatenate([rest, np.zeros((len(full) - len(rest), 2), np.float32)])
+            film = rest
             rest = rest + (full - track)                       # the bed sits under the sounds too
             aud = audibility(cues, track, rest)
+            if voice:
+                buried = {id(c) for c, hb, fb in aud if hb < BURIED_DB and fb < BURIED_DB}
+                for c, gap in over_voice(cues, track, film):
+                    if id(c) in buried or gap >= VOICE_GAP_DB:
+                        continue
+                    say = (f"{c['title']} at {c['t']:.2f}s peaks {gap:.1f} dB under the voice nearby (loudest 50 ms); "
+                           f"a person found sounds 2-7 dB under the voice too loud and kept them {VOICE_GAP_DB:.0f}-18 dB "
+                           "under. Lower it with gain_db (foley about 8-11 dB under, UI and whooshes 15-18), unless it is "
+                           "meant to stand out")
+                    if gap < VOICE_LOUD_DB:
+                        flags.append("over the voice: " + say)
+                    else:
+                        lines.append("note: " + say)
             if aud:
                 lines.append("audible over the film (2.5-8 kHz / whole band): " + ", ".join(
                     f"{c['t']:.2f}s {hb:+.1f}/{fb:+.1f} dB" for c, hb, fb in aud))

@@ -74,6 +74,14 @@ def _bare(text):
     return re.sub(r"[\W_]+", "", text.lower())
 
 
+def word_peak(env, w):
+    """Loudest envelope step under a word. Whisper can time a last word past the end of the sound (a clip cut
+    mid-word): such a word gets the level of the last step instead of an empty slice, which crashed the run (2026-12-14)."""
+    a = min(max(int(w["start"] / HOP), 0), len(env) - 1)
+    b = min(max(int(w["end"] / HOP), a + 1), len(env))
+    return float(env[a:b].max())
+
+
 def drop_stock_lines(words, segs, env):
     """Take out segments that are a stock line (STOCK_LINES) with a sign that no one spoke them: they came from the
     second pass (the voice detector fired on music), half or more of their words have no length (Whisper's timing
@@ -83,7 +91,7 @@ def drop_stock_lines(words, segs, env):
     quiet = -999.0
     if len(env):
         floor = float(np.percentile(env, 10))
-        peaks = [env[int(w["start"] / HOP):max(int(w["start"] / HOP) + 1, int(w["end"] / HOP))].max() for w in words]
+        peaks = [word_peak(env, w) for w in words]
         speech = float(np.median(peaks)) if peaks else -20.0
         quiet = min(speech - 30.0, floor + 6.0) if speech - floor > 12 else speech - 30.0
     drop, gone = set(), []
@@ -100,7 +108,7 @@ def drop_stock_lines(words, segs, env):
             signs.append("heard only on the second pass, where the voice detector fired")
         if sum(1 for w in ws if w["end"] - w["start"] < 0.02) >= 0.5 * len(ws):
             signs.append(f"{sum(1 for w in ws if w['end'] - w['start'] < 0.02)} of {len(ws)} words have no length")
-        if len(env) and all(env[int(w["start"] / HOP):max(int(w["start"] / HOP) + 1, int(w["end"] / HOP))].max() < quiet for w in ws):
+        if len(env) and all(word_peak(env, w) < quiet for w in ws):
             signs.append("every word in near silence")
         if signs:
             drop.update(range(sg["first"], sg["last"] + 1))
@@ -279,8 +287,7 @@ def review_lists(words, env, segments, names, invented_idx=()):
     of where no voice is heard."""
     out = []
     if len(env):
-        spans = [env[int(w["start"] / HOP):max(int(w["start"] / HOP) + 1, int(w["end"] / HOP))] for w in words]
-        peaks = np.array([s.max() if len(s) else -140.0 for s in spans])
+        peaks = np.array([word_peak(env, w) for w in words])
         speech = float(np.median(peaks)) if len(peaks) else -20.0
         floor = float(np.percentile(env, 10))
         quiet = min(speech - 30.0, floor + 6.0) if speech - floor > 12 else speech - 30.0
@@ -344,7 +351,7 @@ def main():
         die(f"{src.name} has no audio stream: there is nothing to transcribe")
     audio = decode(src)
     env = envelope_db(audio)
-    if not len(audio) or env.max() < -60:
+    if not len(env) or env.max() < -60:
         die(f"{src.name}: the audio is silent (loudest {env.max() if len(env) else -140:.0f} dBFS)")
     duration = len(audio) / SR
 

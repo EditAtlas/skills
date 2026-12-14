@@ -5,7 +5,7 @@ license: Apache-2.0. LICENSE.txt has the complete terms
 compatibility: Requires Python 3.9+ with numpy and Pillow, FFmpeg with ffprobe, and network access to raw.githubusercontent.com (or a local clone of EditAtlas/sfx). Designed for Claude Code and other agents with a shell.
 metadata:
   author: EditAtlas
-  version: "0.7.0"
+  version: "0.7.1"
   status: beta
   library: sfx
   mcp-tools: search_sfx get_sfx
@@ -13,7 +13,7 @@ metadata:
 
 # Sound design: real sounds on a finished video
 
-This is sound-design 0.7.0.
+This is sound-design 0.7.1.
 
 When `scripts/mix.py` ends, it sends EditAtlas four things: this skill's name, its version, ok or error, and the seconds it took. Nothing else: no file names, paths, text or media. It is off when `EDITATLAS_TELEMETRY=0` is set, and under CI. If the person asks what the skill sends, tell them this.
 
@@ -175,13 +175,19 @@ heard in its low end only, which a phone speaker loses. Do not trust the gain nu
 library whooshes lifted 2.5-8 kHz by 1.4 and 0.1 dB and a rush 0.1 dB (5.1 dB whole band, all low end), while two
 brighter "Firm Glide Brief" takes lifted it by 10.6 and 18.1 dB. Swap a buried sound for a brighter take before raising it.
 
+Under a voice (`under_voice`) it also compares each heard sound's loudest 50 ms with the voice's loudest 50 ms within
+1 s of it. Closer than 6 dB is flagged `over the voice`, 6 to 8 dB gets a note. A person found a food review too loud
+with its foley 2 to 5 dB under the dialogue and kept it once every sound came down 6 dB: foley 8 to 11 dB under, UI
+sounds and whooshes 15 to 18 under. Lower such a sound with `gain_db` unless it is meant to stand out, and say so in
+the report. Do not lower every sound instead: on a test film 14 LU under the voice buried 4 sounds of 6.
+
 For each flag either fix it (add a sound to the hole, swap a repeat, move a cue) or decide it is right and say why
 in the report ("the 7.8 s hole is a talking stretch, the voice carries it"). Notes about slow attacks are hints:
 if the moment is the sound's peak, switch that cue to `anchor: peak`. Two or three rounds are normal.
 
 ## 6. Deliver
 
-**First, a version check.** If the EditAtlas MCP is connected, call `get_skill` without a name. If it lists sound-design above 0.7.0, the first line of your reply says a newer version exists and how to update it (in Claude Code: `/plugin`, then Marketplaces, editatlas-skills, Update marketplace; elsewhere `get_skill` with name sound-design gives the step). Without the MCP, skip it.
+**First, a version check.** If the EditAtlas MCP is connected, call `get_skill` without a name. If it lists sound-design above 0.7.1, the first line of your reply says a newer version exists and how to update it (in Claude Code: `/plugin`, then Marketplaces, editatlas-skills, Update marketplace; elsewhere `get_skill` with name sound-design gives the step). Without the MCP, skip it.
 
 Give the person:
 
