@@ -16,7 +16,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # also under python -I
 from common import decode_audio, die, frame_size, grab, iter_frames, lufs, probe, sheet, utf8_stdout, write_json
 
-VERSION = "0.5.0"
+VERSION = "0.5.1"
 DEBUG = bool(__import__("os").environ.get("VB_DEBUG"))
 BANDS = 6  # horizontal bands for overlay events (top to bottom)
 
@@ -222,11 +222,11 @@ def find_joins(H, L, gray, stats, fps):
 
     def own_picture(m, j):
         a, b = m["e"], j["s"]
-        if b - a < 3:
+        if b - a < 2:
             return False
         mid = (a + b) // 2
         zd = lambda x, y: float(np.abs(z[x] - z[y]).mean())
-        return zd(a, b) < 0.35 and zd(max(0, m["s"] - 1), mid) > 0.35 and zd(mid, min(len(z) - 1, j["e"] + 1)) > 0.35
+        return zd(a, b) < 0.42 and zd(max(0, m["s"] - 1), mid) > 0.35 and zd(mid, min(len(z) - 1, j["e"] + 1)) > 0.35
 
     merged = []
     for j in joins:
@@ -524,9 +524,11 @@ def classify(j, gray, stats, mot, fps):
         return out
     if len(span) < 2:
         out["kind"] = "cut"
-        sc, gain = best_scale(A, B)
-        if gain > 0.35 and sc != 1.0:
-            if True:
+        # A cut between full-bleed footage and a card on a flat background (e.g. rounded card on white) is a layout cut,
+        # not a camera pull-back or snap zoom.
+        if _is_framed_card(A) == _is_framed_card(B):
+            sc, gain = best_scale(A, B)
+            if gain > 0.35 and sc != 1.0:
                 out["kind"] = "snap zoom or punch-in (same picture, closer)" if sc > 1 else "cut back out (same picture, wider)"
                 out["scale"] = round(sc, 2)
         return out
@@ -547,10 +549,11 @@ def classify(j, gray, stats, mot, fps):
     d = (A - B)[sel]
     al = {m: float(np.dot((g[m] - B)[sel], d) / (np.dot(d, d) + 1e-9)) for m in span}
     mids = [m for m in span if abs(al[m] - 0.5) < 0.2] or [min(span, key=lambda m: abs(al[m] - 0.5))]
-    resid, split, rad, cent = [], [], [], []
+    resid, split, outside, rad, cent = [], [], [], [], []
     for m in mids:
         M = g[m]
         resid.append(float(np.abs(M - (al[m] * A + (1 - al[m]) * B))[sel].mean() / (diff[sel].mean() + 1e-9)))
+        outside.append(float(np.minimum(np.abs(M - A), np.abs(M - B))[sel].mean() / (diff[sel].mean() + 1e-9)))
         # each changed pixel: still the old picture, already the new one, or a mix of both (a dissolve)
         eA, eB = _box(np.abs(M - A)), _box(np.abs(M - B))
         isA, isB = sel & (eA < 0.5 * eB), sel & (eB < 0.5 * eA)
@@ -574,7 +577,24 @@ def classify(j, gray, stats, mot, fps):
         return float(np.median(np.abs(v))) if sign and (np.sign(v) == sign).mean() >= 0.7 and np.median(np.abs(v)) > lim else 0.0
     tx, ty, zm = steady_move(0, 0.01), steady_move(1, 0.01), steady_move(2, 0.008)
     sp = float(np.median(split))
+    out_share = float(np.median(outside)) if outside else 0.0
     out.update({"blend_fit": round(float(np.median(resid)), 2), "split_share": round(sp, 2), "blur_ratio": round(blur, 2)})
+    # A fast montage of separate cuts merged into one span jumps far more in total than the direct A->B change
+    # (high path_ratio, even in pure B&W where every pixel matches either A or B) with several sharp cut peaks:
+    # never call that a wipe.
+    step_d = np.array([float(np.abs(g[k + 1] - g[k]).mean()) for k in range(j["s"], j["e"])], np.float32)
+    step_med = float(np.median(step_d)) if len(step_d) else 0.0
+    cut_peaks = int(sum(
+        1 for i in range(len(step_d))
+        if step_d[i] >= max(0.12, 2.2 * step_med)
+        and (i == 0 or step_d[i] >= step_d[i - 1])
+        and (i == len(step_d) - 1 or step_d[i] > step_d[i + 1])
+    ))
+    path_ratio = float(step_d.sum() / (float(diff.mean()) + 1e-6)) if len(step_d) else 1.0
+    if out["seconds"] >= 0.35 and cut_peaks >= 3 and (path_ratio >= 2.2 or out_share >= 0.30):
+        out["kind"] = "rapid cut montage (several quick cuts: look at the frames)"
+        out["cut_peaks"] = cut_peaks
+        return out
     if zm >= 0.02 and zm > max(tx, ty):
         out["kind"] = "zoom transition" + (" with blur" if blur < 0.45 else "")
         out["zoom"] = "in" if np.median(mm[:, 2]) > 0 else "out"
@@ -583,7 +603,7 @@ def classify(j, gray, stats, mot, fps):
         out["kind"] = "push or slide" if blur > 0.5 else "whip or push"
         out["moves"] = _dir(mm)
         return out
-    if (sp >= 0.4 or (sp >= 0.3 and np.median(resid) >= 0.15)) and rad:
+    if (sp >= 0.4 or (sp >= 0.3 and np.median(resid) >= 0.15)) and rad and out_share < 0.35:
         z = {k: float(np.median([x[k] for x in rad])) for k in rad[0]}
         opts = {"right": z["right"] - z["left"], "left": z["left"] - z["right"], "bottom": z["bottom"] - z["top"],
                 "top": z["top"] - z["bottom"], "center outward (iris, box or doors opening)": z["center"] - z["edges"],
@@ -625,14 +645,35 @@ def dist_frames(A, B):
     return float(np.abs(A - B).mean() / (0.5 * (A.std() + B.std()) + 1e-6))
 
 
+def _is_framed_card(img):
+    """True when all four outer edges share a flat background around a textured center (e.g. a rounded card on white)."""
+    h, w = img.shape
+    bw, bh = max(2, w // 16), max(2, h // 16)
+    sides = (img[:bh, :], img[h - bh:, :], img[:, :bw], img[:, w - bw:])
+    means = [float(s.mean()) for s in sides]
+    stds = [float(s.std()) for s in sides]
+    if max(stds) >= 0.035 or max(means) - min(means) >= 0.06:
+        return False
+    inner = img[bh * 2: h - bh * 2, bw * 2: w - bw * 2]
+    if inner.size < 16:
+        return False
+    istd = float(inner.std())
+    return istd > 0.05 and (abs(float(inner.mean()) - float(np.mean(means))) > 0.06 or (istd > 0.08 and max(stds) < 0.02))
+
+
 def best_scale(A, B):
     base = float(np.abs(A - B).mean())
-    best, s_best = base, 1.0
+    best, s_best, best_pair = base, 1.0, None
     for s in np.arange(1.05, 1.81, 0.05):
         for x, y, sign in ((A, B, 1), (B, A, -1)):
-            d = float(np.abs(_zoom(x, s) - y).mean())
+            z = _zoom(x, s)
+            d = float(np.abs(z - y).mean())
             if d < best:
-                best, s_best = d, (s if sign > 0 else 1 / s)
+                best, s_best, best_pair = d, (s if sign > 0 else 1 / s), (z, y)
+    if best_pair is not None:
+        a, b = best_pair[0].ravel(), best_pair[1].ravel()
+        if a.std() < 0.01 or b.std() < 0.01 or float(np.corrcoef(a, b)[0, 1]) < 0.75:
+            return 1.0, 0.0
     return round(float(s_best), 3), (base - best) / (base + 1e-9)
 
 

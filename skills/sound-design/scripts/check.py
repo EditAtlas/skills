@@ -79,9 +79,11 @@ BURIED_DB = 2.0
 
 def audibility(cues, track, rest):
     """Per sound: how much it lifts the 2.5-8 kHz band, and the whole band, over the film's own audio in its loudest
-    stretch (250 ms, or the whole sound when shorter). track: the sounds without the bed, at master level; rest: the
-    film's audio as mixed, plus the bed."""
+    stretch (250 ms, or the whole sound when shorter), plus whether rest itself already has an isolated >= 6 dB
+    transient spike in 2.5-8 kHz right on that cue (which happens when checking on an export that still holds old SFX).
+    track: the sounds without the bed, at master level; rest: the film's audio as mixed, plus the bed."""
     out = []
+    rest_mono = rest.mean(axis=1) if len(rest) else np.zeros(0, np.float32)
     for c in cues:
         if c.get("bed") or "placed_at" not in c:
             continue
@@ -96,9 +98,23 @@ def audibility(cues, track, rest):
         band = (f >= BAND[0]) & (f <= BAND[1])
         hann = np.hanning(win)
         s_ = np.abs(np.fft.rfft(track[i0:i0 + win].mean(axis=1) * hann)) ** 2
-        r_ = np.abs(np.fft.rfft(rest[i0:i0 + win].mean(axis=1) * hann)) ** 2 if len(rest) >= i0 + win else np.zeros_like(s_)
+        r_ = np.abs(np.fft.rfft(rest_mono[i0:i0 + win] * hann)) ** 2 if len(rest_mono) >= i0 + win else np.zeros_like(s_)
         lift = lambda m: 10 * np.log10((r_[m].sum() + s_[m].sum() + 1e-12) / (r_[m].sum() + 1e-12))
-        out.append((c, round(float(lift(band)), 1), round(float(lift(np.ones_like(band))), 1)))
+        spike_db = 0.0
+        if len(rest_mono) >= i0 + win and r_[band].sum() > 1e-9:
+            pad, guard, hop = int(1.5 * SR), int(0.15 * SR), max(1, win // 2)
+            lo, hi = max(0, i0 - pad), min(len(rest_mono) - win, i0 + win + pad)
+            bg = []
+            for p0 in range(lo, hi + 1, hop):
+                if p0 + win > i0 - guard and p0 < i0 + win + guard:
+                    continue
+                seg = rest_mono[p0:p0 + win] * hann
+                bg.append(float((np.abs(np.fft.rfft(seg)) ** 2)[band].sum()))
+            if len(bg) >= 4:
+                med_bg = float(np.median(bg))
+                if med_bg > 1e-12:
+                    spike_db = round(float(10 * np.log10((r_[band].sum() + 1e-12) / (med_bg + 1e-12))), 1)
+        out.append((c, round(float(lift(band)), 1), round(float(lift(np.ones_like(band))), 1), spike_db))
     return out
 
 
@@ -148,6 +164,7 @@ def main():
     p.add_argument("resolved")
     p.add_argument("--moments")
     p.add_argument("--listen-out")
+    p.add_argument("--baseline", help="clean pre-SFX audio or video to measure audibility and voice level against")
     p.add_argument("--sfx-only", action="store_true", help="the film has no music or voice of its own")
     a = p.parse_args()
     R = json.loads(Path(a.resolved).read_text(encoding="utf-8"))
@@ -199,8 +216,13 @@ def main():
     for c, e in errs:
         if e is None:
             flags.append(f"lost: nothing audible near {c['t']:.2f}s ({c['title']})")
-    if not sfx_only and R.get("video") and Path(R["video"]).is_file():
-        rest = decode(R["video"])
+    ref_src = a.baseline or R.get("video")
+    if a.baseline and not Path(a.baseline).is_file():
+        die(f"--baseline file not found: {a.baseline}")
+    if not sfx_only and ref_src and Path(ref_src).is_file():
+        if a.baseline:
+            lines.append(f"baseline: {Path(a.baseline).name}")
+        rest = decode(ref_src)
         if len(rest):
             rest = rest[:len(full)] * 10 ** (float(R.get("film_gain_db", 0)) / 20)
             if len(rest) < len(full):
@@ -209,7 +231,7 @@ def main():
             rest = rest + (full - track)                       # the bed sits under the sounds too
             aud = audibility(cues, track, rest)
             if voice:
-                buried = {id(c) for c, hb, fb in aud if hb < BURIED_DB and fb < BURIED_DB}
+                buried = {id(c) for c, hb, fb, _ in aud if hb < BURIED_DB and fb < BURIED_DB}
                 for c, gap in over_voice(cues, track, film):
                     if id(c) in buried or gap >= VOICE_GAP_DB:
                         continue
@@ -223,12 +245,16 @@ def main():
                         lines.append("note: " + say)
             if aud:
                 lines.append("audible over the film (2.5-8 kHz / whole band): " + ", ".join(
-                    f"{c['t']:.2f}s {hb:+.1f}/{fb:+.1f} dB" for c, hb, fb in aud))
-            for c, hb, fb in aud:
+                    f"{c['t']:.2f}s {hb:+.1f}/{fb:+.1f} dB" for c, hb, fb, _ in aud))
+            for c, hb, fb, spike_db in aud:
                 if hb < BURIED_DB and fb < BURIED_DB:
                     flags.append(f"buried: {c['title']} at {c['t']:.2f}s adds {hb:+.1f} dB in 2.5-8 kHz ({fb:+.1f} dB in all) over "
                                  "the film's own sound: unheard under the music. Choose a brighter take of that sound "
                                  "(more top end, a hiss or an air rush) before raising it")
+                    if not a.baseline and spike_db >= 6.0:
+                        lines.append(f"note: {c['title']} at {c['t']:.2f}s sits on a {spike_db:+.1f} dB transient already in the input video's "
+                                     "2.5-8 kHz band; if the input export still carries earlier SFX, this buried reading is pessimistic "
+                                     "— re-run with --baseline CLEAN_AUDIO_OR_VIDEO")
                 elif hb < BURIED_DB:
                     lines.append(f"note: {c['title']} at {c['t']:.2f}s is heard in its low end only ({hb:+.1f} dB in 2.5-8 kHz): "
                                  "a thud more than a swish; if it should read as air or motion, choose a brighter take")

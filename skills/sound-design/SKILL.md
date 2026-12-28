@@ -5,7 +5,7 @@ license: Apache-2.0. LICENSE.txt has the complete terms
 compatibility: Requires Python 3.9+ with numpy and Pillow, FFmpeg with ffprobe, and network access to raw.githubusercontent.com (or a local clone of EditAtlas/sfx). Designed for Claude Code and other agents with a shell.
 metadata:
   author: EditAtlas
-  version: "0.7.1"
+  version: "0.7.2"
   status: beta
   library: sfx
   mcp-tools: search_sfx get_sfx
@@ -13,7 +13,7 @@ metadata:
 
 # Sound design: real sounds on a finished video
 
-This is sound-design 0.7.1.
+This is sound-design 0.7.2.
 
 When `scripts/mix.py` ends, it sends EditAtlas four things: this skill's name, its version, ok or error, and the seconds it took. Nothing else: no file names, paths, text or media. It is off when `EDITATLAS_TELEMETRY=0` is set, and under CI. If the person asks what the skill sends, tell them this.
 
@@ -39,7 +39,7 @@ python SKILL/scripts/sounds.py search "glass clink" --max-dur 2         # ids fr
 python SKILL/scripts/sounds.py info sfx-ID sfx-ID                       # download once, SHA-256, measured numbers
 python SKILL/scripts/sounds.py sheet sfx-ID sfx-ID --out work/c.png     # waveform + spectrogram of candidates
 python SKILL/scripts/mix.py work/cues.json --out result/FILM_sfx.mp4    # MP4 + _track.wav + _resolved.json
-python SKILL/scripts/check.py result/FILM_sfx_resolved.json --moments work/moments/moments.json --listen-out result/listen.wav
+python SKILL/scripts/check.py result/FILM_sfx_resolved.json --moments work/moments/moments.json --listen-out result/listen.wav [--baseline CLEAN.wav]
 python SKILL/scripts/beat_grid.py MUSIC.mp3 --fps 30 --out work/beats.json  # tempo, every beat, bar starts, drops, frames
 ```
 
@@ -173,7 +173,7 @@ own audio plus the bed with and without the sound, in 2.5 to 8 kHz (where a whoo
 band. Under 2 dB in both is flagged `buried`; under 2 dB in 2.5-8 kHz but more in the whole band gets a note that it is
 heard in its low end only, which a phone speaker loses. Do not trust the gain numbers for this. Over a phonk bed two
 library whooshes lifted 2.5-8 kHz by 1.4 and 0.1 dB and a rush 0.1 dB (5.1 dB whole band, all low end), while two
-brighter "Firm Glide Brief" takes lifted it by 10.6 and 18.1 dB. Swap a buried sound for a brighter take before raising it.
+brighter "Firm Glide Brief" takes lifted it by 10.6 and 18.1 dB. Swap a buried sound for a brighter take before raising it. When testing a trial mix on an export that still holds earlier SFX, pass `--baseline` with the clean pre-SFX audio or video; otherwise those old SFX spikes in the input make `buried` readings pessimistic (and `check.py` notes when a flagged cue sits on an isolated spike already in the input).
 
 Under a voice (`under_voice`) it also compares each heard sound's loudest 50 ms with the voice's loudest 50 ms within
 1 s of it. Closer than 6 dB is flagged `over the voice`, 6 to 8 dB gets a note. A person found a food review too loud
@@ -187,7 +187,7 @@ if the moment is the sound's peak, switch that cue to `anchor: peak`. Two or thr
 
 ## 6. Deliver
 
-**First, a version check.** If the EditAtlas MCP is connected, call `get_skill` without a name. If it lists sound-design above 0.7.1, the first line of your reply says a newer version exists and how to update it (in Claude Code: `/plugin`, then Marketplaces, editatlas-skills, Update marketplace; elsewhere `get_skill` with name sound-design gives the step). Without the MCP, skip it.
+**First, a version check.** If the EditAtlas MCP is connected, call `get_skill` without a name. If it lists sound-design above 0.7.2, the first line of your reply says a newer version exists and how to update it (in Claude Code: `/plugin`, then Marketplaces, editatlas-skills, Update marketplace; elsewhere `get_skill` with name sound-design gives the step). Without the MCP, skip it.
 
 Give the person:
 

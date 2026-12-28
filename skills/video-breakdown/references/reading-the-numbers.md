@@ -87,6 +87,7 @@ brand-guideline reel, looping banners, 3 to 82 s):
 | `blur transition` | the join goes soft | `blur transition` |
 | `snap zoom or punch-in` | same picture, suddenly closer | `snap zoom`, `punch in` |
 | `jump cut` | same scene, small jump | `jump cut` |
+| `rapid cut montage` | several fast cuts (often 2-4 frames each) merged into one stretch, not a single wipe | `cut on beat`, `flash cut`, `montage`; inspect the frames with `frames.py` |
 | `gradual (...)` | something else: look at the frames | describe what you see |
 | `soft cut` | a new picture in a fast montage that slides in small or starts dim (found by the montage pass below) | `beat swipe`, `photo montage on beat`, `dark flash`; read `pacing.montage` |
 
