@@ -359,34 +359,70 @@ def main():
     name = choose_model(a.model, duration, dev == "cuda")
     lang = None if a.language == "auto" else a.language
     t0 = time.time()
-    model = WhisperModel(MODEL_REPOS[name], device=dev, compute_type=compute)
-    detected = None
-    if not lang:
-        code, prob, _ = model.detect_language(audio, vad_filter=True, language_detection_segments=3)
-        detected = (code, prob)
-        lang = code
-    prompt = VERBATIM.get(lang, VERBATIM_ANY) if a.verbatim else STYLE.get(lang)
+
+    def start_model(d, c):
+        return WhisperModel(MODEL_REPOS[name], device=d, compute_type=c)
+
+    try:
+        model = start_model(dev, compute)
+    except Exception as exc:
+        if a.device == "auto" and dev == "cuda":
+            print(f"note: CUDA failed to start ({exc}); falling back to CPU (int8)")
+            dev, compute = "cpu", "int8"
+            name = choose_model(a.model, duration, False)
+            model = start_model(dev, compute)
+        else:
+            die(f"failed to load Whisper model {name} on {dev}: {exc}")
+
+    def run_pass(vad):
+        nonlocal model, dev, compute, name, lang
+        detected_local = None
+        if not lang:
+            try:
+                code, prob, _ = model.detect_language(audio, vad_filter=vad, language_detection_segments=3)
+            except Exception:
+                code, prob, _ = model.detect_language(audio, vad_filter=False, language_detection_segments=3)
+            detected_local = (code, prob)
+            lang = code
+        prompt_local = VERBATIM.get(lang, VERBATIM_ANY) if a.verbatim else STYLE.get(lang)
+        segments_iter, _ = model.transcribe(
+            audio, language=lang, word_timestamps=True, beam_size=5, vad_filter=vad,
+            vad_parameters={"min_silence_duration_ms": 500}, condition_on_previous_text=lang in CONTEXT,
+            initial_prompt=prompt_local, hallucination_silence_threshold=2.0)
+        ws, sgs, shown_local = [], [], 0.0
+        for s in segments_iter:
+            w1, s1 = heard_words([s])
+            for w in s1:
+                w["first"] += len(ws)
+                w["last"] += len(ws)
+            ws += w1
+            sgs += s1
+            if s.end - shown_local >= 60:
+                print(f"  ... {clock(s.end)} of {clock(duration)}, {time.time() - t0:.0f} s")
+                shown_local = s.end
+        return ws, sgs, detected_local, prompt_local
+
     names = [n.strip() for n in a.names.split(",") if n.strip()]
+    # Names are not given to Whisper: as hotwords or in the prompt they made it drop punctuation and invent a closing
+    # line ("Cảm ơn các bạn đã theo dõi") on a test film with music. They are matched against what it heard instead.
+    try:
+        words, segs, detected, prompt = run_pass(True)
+    except Exception as exc:
+        if a.device == "auto" and dev == "cuda":
+            print(f"note: CUDA failed during transcription ({exc}); retrying on CPU (int8)")
+            dev, compute = "cpu", "int8"
+            name = choose_model(a.model, duration, False)
+            model = start_model(dev, compute)
+            words, segs, detected, prompt = run_pass(True)
+        else:
+            raise
+    if not words:
+        print("note: voice filter heard no words (quiet voice or loud music); retrying without VAD")
+        words, segs, det2, prompt = run_pass(False)
+        detected = detected or det2
     print(f"{src.name}: {clock(duration)} of audio; model {name} on {dev} ({compute}); language {lang}"
           + (f" (detected, {detected[1]:.0%})" if detected else "")
           + (f"; names to check: {', '.join(names)}" if names else "") + ("; verbatim" if a.verbatim else ""))
-    segments, _ = model.transcribe(
-        audio, language=lang, word_timestamps=True, beam_size=5, vad_filter=True,
-        vad_parameters={"min_silence_duration_ms": 500}, condition_on_previous_text=lang in CONTEXT,
-        initial_prompt=prompt, hallucination_silence_threshold=2.0)
-    # Names are not given to Whisper: as hotwords or in the prompt they made it drop punctuation and invent a closing
-    # line ("Cảm ơn các bạn đã theo dõi") on a test film with music. They are matched against what it heard instead.
-    words, segs, shown = [], [], 0.0
-    for s in segments:
-        w1, s1 = heard_words([s])
-        for w in s1:
-            w["first"] += len(words)
-            w["last"] += len(words)
-        words += w1
-        segs += s1
-        if s.end - shown >= 60:
-            print(f"  ... {clock(s.end)} of {clock(duration)}, {time.time() - t0:.0f} s")
-            shown = s.end
     again = second_pass(model, audio, words, segs, lang, prompt) if words else 0
     words, segs, dropped = drop_stock_lines(words, segs, env)
     took = time.time() - t0
@@ -395,7 +431,14 @@ def main():
 
     aligned = None
     if a.align != "off" and lang in aligner.MODELS and (a.align == "on" or aligner.available(lang)):
-        aligned = aligner.align(audio, words, segs, lang, fetch=a.align == "on")
+        try:
+            aligned = aligner.align(audio, words, segs, lang, fetch=a.align == "on")
+        except Exception as exc:
+            if a.align == "auto":
+                print(f"note: alignment failed ({exc}); keeping Whisper's own word times")
+                aligned = None
+            else:
+                raise
     review = review_lists(words, env, segs, names, set(aligned["low_score"]) if aligned else ())
     found_terms = []
     if a.terms:

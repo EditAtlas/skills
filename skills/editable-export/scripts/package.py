@@ -56,10 +56,24 @@ def need(tool):
         die(f"{tool} not found in PATH. Install FFmpeg (it ships ffprobe) and open a new terminal.")
 
 
+def _parse_fps(rate):
+    if not rate:
+        return None
+    parts = str(rate).split("/")
+    try:
+        num = float(parts[0])
+        den = float(parts[1]) if len(parts) > 1 else 1.0
+        if num > 0 and den > 0:
+            return round(num / den, 3)
+    except ValueError:
+        pass
+    return None
+
+
 def probe(path):
     need("ffprobe")
     r = subprocess.run(["ffprobe", "-v", "error", "-show_entries",
-                        "format=duration:stream=codec_type,width,height,r_frame_rate:stream_tags=rotate",
+                        "format=duration:stream=codec_type,width,height,r_frame_rate,avg_frame_rate:stream_tags=rotate:stream_side_data=rotation",
                         "-of", "json", str(path)], capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode:
         die(f"cannot read {path}: {r.stderr.strip()[:300]}")
@@ -68,8 +82,17 @@ def probe(path):
     a = next((s for s in d.get("streams", []) if s.get("codec_type") == "audio"), None)
     out = {"duration": round(float(d.get("format", {}).get("duration") or 0), 3), "has_audio": a is not None}
     if v:
-        n, m = (v.get("r_frame_rate") or "30/1").split("/")
-        out.update(width=v.get("width"), height=v.get("height"), fps=round(float(n) / float(m or 1), 3))
+        w, h = v.get("width"), v.get("height")
+        rot = (v.get("tags") or {}).get("rotate")
+        if rot is None:
+            rot = next((sd.get("rotation") for sd in (v.get("side_data_list") or []) if sd.get("rotation") is not None), 0)
+        try:
+            if abs(int(round(float(rot or 0)))) % 180 == 90 and w and h:
+                w, h = h, w
+        except (TypeError, ValueError):
+            pass
+        fps = _parse_fps(v.get("r_frame_rate")) or _parse_fps(v.get("avg_frame_rate")) or 30.0
+        out.update(width=w, height=h, fps=fps)
     return out
 
 
@@ -358,7 +381,11 @@ def import_captions(p, transcript_path, media_id, words_per, style, max_chars):
         if a is None:
             continue                                  # the word was cut out
         b = a + max(0.05, float(w["end"]) - float(w["start"]))
-        words.append({"w": txt, "a": a, "b": b})
+        # Split multi-token Whisper entries (e.g. "50 %", "30 000") so word timings always match text.split() in check().
+        toks = txt.split()
+        step = (b - a) / len(toks)
+        for j, tok in enumerate(toks):
+            words.append({"w": tok, "a": a + j * step, "b": a + (j + 1) * step})
     groups, cur = [], []
     for w in words:
         if cur and (len(cur) >= words_per or w["a"] - cur[-1]["b"] > 0.6
@@ -392,10 +419,11 @@ def import_sfx(p, resolved_path):
     t = track_of(p, "audio", "A1", "Sounds")
     n = 0
     for k, c in enumerate(d.get("cues", [])):
-        if c.get("bed") or not c.get("path"):
+        src = c.get("path") or c.get("file")
+        if c.get("bed") or not src:
             continue
         mid = c["id"]
-        p["media"].setdefault(mid, {"kind": "audio", "path": c["path"], "title": c.get("title")})
+        p["media"].setdefault(mid, {"kind": "audio", "path": src, "title": c.get("title")})
         m = c.get("measured") or {}
         gain = round(float(c["peak_dbfs"]) - float(m.get("peak_dbfs", 0.0)), 1) if c.get("peak_dbfs") is not None else 0.0
         t["items"].append({"id": f"s{k + 1}", "media": mid, "at": round(float(c["placed_at"]), 3),
@@ -479,7 +507,11 @@ def place_media(p, bases, out):
             for c in t["clips"]:
                 d = p["media"][c["media"]].get("duration")
                 if d and c["out"] > d + 0.01:
-                    die(f"clip {c['id']}: out {c['out']} is past the end of {c['media']} ({d} s)")
+                    if c["out"] <= d + 0.25 and d > c["in"]:
+                        # Audio-decoded duration (cuts.json) can exceed container duration by a few frames; clamp cleanly.
+                        c["out"] = d
+                    else:
+                        die(f"clip {c['id']}: out {c['out']} is past the end of {c['media']} ({d} s)")
     return total
 
 
