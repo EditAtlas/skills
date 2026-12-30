@@ -43,7 +43,7 @@ Avoid: Christmas and other holidays, other brands' logos, shaky shots (person di
   `beat_grid.py` from the sound-design skill once a track is picked.
 - Busy or sparse (`hits_per_min`): under talking, busy drums and melodies fight the voice; a beatless pad with few
   hits can read tense or empty. Neither is wrong on its own: the person listens.
-- `has_youtube_content_id`: a YouTube upload may get a claim. Tell the person before they post there.
+- `has_youtube_content_id`: `true` means a YouTube upload may get a claim; `null` (Mixkit) means unknown, not `false`; `false` is the source's own flag, not a guarantee. Tell the person before they post to YouTube, and keep the track's name, author and link to dispute a claim.
 - `is_ai_generated`: say it; some people and brands do not want it.
 
 Starting points, to search with and to explain a pick, never to replace listening:
